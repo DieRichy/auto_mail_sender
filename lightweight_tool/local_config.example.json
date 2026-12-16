@@ -6,5 +6,23 @@
     "qr": ""
   },
   "sender_email": "employee@hiwin-japan.co.jp",
-  "sender_name": "Employee"
+  "sender_name": "Employee",
+  "contact_sources": [
+    {
+      "id": "kr",
+      "name": "韩国 · 旅行社",
+      "country": "韩国",
+      "type": "旅行社",
+      "spreadsheet_id": "YOUR_KOREA_SPREADSHEET_ID",
+      "sheet": "韩国（主表）"
+    },
+    {
+      "id": "kr-land",
+      "name": "韩国 · 日本地接",
+      "country": "韩国",
+      "type": "日本地接",
+      "spreadsheet_id": "YOUR_KOREA_SPREADSHEET_ID",
+      "sheet": "日本地接"
+    }
+  ]
 }

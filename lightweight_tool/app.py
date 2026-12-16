@@ -46,7 +46,29 @@ WEBSITE_ALIASES = {'taiwan':'台湾','japan':'日本','malaysia':'马来西亚',
                    '菲律賓':'菲律宾'}
 LOCAL_TIMEZONES = {'台湾':'Asia/Taipei','日本':'Asia/Tokyo','新加坡':'Asia/Singapore',
                   '马来西亚':'Asia/Kuala_Lumpur','泰国':'Asia/Bangkok',
-                  '印度尼西亚':'Asia/Jakarta','菲律宾':'Asia/Manila','测试':'Asia/Tokyo'}
+                  '印度尼西亚':'Asia/Jakarta','菲律宾':'Asia/Manila','测试':'Asia/Tokyo',
+                  '韩国':'Asia/Seoul','澳大利亚':'Australia/Sydney','阿联酋':'Asia/Dubai',
+                  '印度':'Asia/Kolkata','越南':'Asia/Ho_Chi_Minh','中国':'Asia/Shanghai'}
+# Country part of a coupon code, so front desk staff can see the market at a glance.
+COUNTRY_CODES = {'台湾':'TW','日本':'JP','韩国':'KR','中国':'CN','美国':'US','加拿大':'CA',
+                 '澳大利亚':'AU','阿联酋':'AE','印度':'IN','泰国':'TH','新加坡':'SG',
+                 '菲律宾':'PH','马来西亚':'MY','越南':'VN','印度尼西亚':'ID','测试':'TEST'}
+COUPON_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+COUPON_RE = re.compile(r'AH11-[A-Z]{2,4}-[A-Z0-9]{5}')
+COUPON_DIR = ROOT / 'coupons'
+# Public address from hiwin-japan.co.jp/aboutus; shown in the unsubscribe footer of promotional mail.
+COMPANY_ADDRESS = {'company_address':str(LOCAL_CONFIG.get('company_address') or
+                       '〒542-0081 大阪府大阪市中央区南船場3丁目12番14号 クオーツ心斎橋13階 株式会社HIWIN').strip(),
+                   'company_address_en':str(LOCAL_CONFIG.get('company_address_en') or
+                       'HIWIN Co., Ltd., 13F Quartz Shinsaibashi, 3-12-14 Minamisenba, Chuo-ku, Osaka 542-0081, Japan').strip()}
+# Promotional campaigns get a List-Unsubscribe header; one-to-one and other mail stay as before.
+BULK_ACTIVITIES = frozenset({'trial-stay-2026q4'})
+# Per-country UTM links come from docs/tracking-links.md (tests check they match).
+CAMPAIGN_LINKS = json.loads((ROOT/'campaign_links.json').read_text(encoding='utf-8'))
+# Header names accepted in per-country list sheets; the first one found wins.
+SOURCE_COLUMNS = {'id':('机构编号','编号'),'name':('机构名称','旅行社／品牌','旅行社/品牌','名称'),
+                  'email':('收件邮箱','公开邮箱','邮箱'),'country':('国家','国家／地区'),
+                  'tier':('分级',),'stop':('勿再联系',)}
 ACTIVITIES = (
     {'id':'itf-2026','name':'ITF 2026 展位邀约','purpose':'邀请参展商到 HIWIN J3302 展位交流',
      'recommended_group_ids':['itf-2026-agencies','itf-2026-related','itf-2026-airlines'],
@@ -55,6 +77,8 @@ ACTIVITIES = (
      'recommended_group_ids':[],'template_intent':'合作介绍'},
     {'id':'responsible-followup','name':'负责人跟进','purpose':'向已核实的负责人继续沟通合作事项',
      'recommended_group_ids':[],'template_intent':'负责人跟进'},
+    {'id':'trial-stay-2026q4','name':'旅行社免费试住推广','purpose':'发给旅行社员工专属 3 天 2 晚免费试住 coupon，并介绍旅行社合作',
+     'recommended_group_ids':[],'template_intent':'试住推广'},
 )
 LEGACY_ACTIVITY_NAME = '历史发送（活动未标记）'
 STOP_REASONS = {
@@ -62,7 +86,10 @@ STOP_REASONS = {
     'address_invalid':('旧地址失效','通过电话／官网核实替代邮箱，暂停向旧地址发送'),
     'manual':('手动停止联系','核对停止联系原因及对方意愿，再决定后续处理'),
     'legacy_unknown':('历史停止标记，原因待核对','核对历史记录及停止原因，再决定是否联系'),
+    'unsubscribed':('对方要求退订','不再发送推广邮件；对方主动来信时再人工回复'),
 }
+# A refusal outranks later automatic reasons (reply, bounce) for the same mailbox.
+STICKY_STOP_REASONS = ('manual','unsubscribed')
 PENDING_MESSAGE_STATES = frozenset({'待发送','发送中','待定时发送','待连接邮箱','待重新确认'})
 SHEET_STOP = {'stop_reason':'manual','stop_label':'表格标记勿再联系','stop_next_action':STOP_REASONS['manual'][1]}
 
@@ -155,7 +182,7 @@ def record_stop(c, address, reason, source_id=''):
     c.execute('INSERT OR IGNORE INTO stops VALUES(?)',(address,))
     old=c.execute('SELECT reason FROM stop_details WHERE email=?',(address,)).fetchone()
     # A reply or bounce must not silently replace an explicit manual stop.
-    if old and old['reason']=='manual' and reason!='manual':return
+    if old and old['reason'] in STICKY_STOP_REASONS and reason not in STICKY_STOP_REASONS:return
     c.execute('INSERT INTO stop_details(email,reason,recorded_at,source_id) VALUES(?,?,?,?) ON CONFLICT(email) DO UPDATE SET reason=excluded.reason,recorded_at=excluded.recorded_at,source_id=excluded.source_id',
               (address,reason,now(),source_id))
 
@@ -262,7 +289,7 @@ def normalize_country(value):
     value = str(value or '').strip() or '未分类'
     if value in ('台灣', '臺灣', '台湾'):
         return '台湾'
-    return '印度尼西亚' if value == '印尼' else value
+    return {'印尼':'印度尼西亚','澳洲':'澳大利亚'}.get(value, value)
 
 def now():
     return datetime.now(ZoneInfo('Asia/Tokyo')).isoformat(timespec='seconds')
@@ -329,6 +356,12 @@ def contact_groups(roster):
     except (OSError,UnicodeError,ValueError) as exc:
         reason='JSON 格式错误' if isinstance(exc,json.JSONDecodeError) else str(exc)
         error='快捷名单配置未加载（contact_groups.json）：'+reason+'；请修正本地文件后刷新页面。'
+    try:
+        for source in contact_sources():
+            groups.append({'id':'source-'+source['id'],'name':source['name'],'country':source['country'],
+                           'contact_ids':[row['id'] for row in roster if row.get('source')==source['id']]})
+    except ValueError as exc:
+        error=(error+' ' if error else '')+str(exc)
     for group in groups:
         members=set(group['contact_ids'])
         group['total_count']=len(members)
@@ -369,6 +402,9 @@ def initialize():
           size INTEGER NOT NULL,sha256 TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS schedules(batch_id TEXT PRIMARY KEY,scheduled_at TEXT NOT NULL,
           status TEXT NOT NULL,batch_digest TEXT NOT NULL,review TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');
+          CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,contact_id TEXT NOT NULL,
+          activity_id TEXT NOT NULL,name TEXT NOT NULL,email TEXT NOT NULL,country TEXT NOT NULL,
+          created_at TEXT NOT NULL,UNIQUE(contact_id,activity_id));
         ''')
         existing = {r[1] for r in c.execute('PRAGMA table_info(messages)')}
         for column, definition in [('country', "TEXT NOT NULL DEFAULT '未分类'"),
@@ -395,7 +431,8 @@ def initialize():
                                    ('reply_subject', "TEXT NOT NULL DEFAULT ''"),
                                    ('reply_date', "TEXT NOT NULL DEFAULT ''"),
                                    ('reply_message_id', "TEXT NOT NULL DEFAULT ''"),
-                                   ('reply_match_reason', "TEXT NOT NULL DEFAULT ''")]:
+                                   ('reply_match_reason', "TEXT NOT NULL DEFAULT ''"),
+                                   ('coupon_code', "TEXT NOT NULL DEFAULT ''")]:
             if column not in existing:
                 c.execute(f'ALTER TABLE messages ADD COLUMN {column} {definition}')
         existing = {r[1] for r in c.execute('PRAGMA table_info(templates)')}
@@ -548,6 +585,57 @@ def sheet_bridge_request(payload):
     with urllib.request.urlopen(request,timeout=45,context=tls_context()) as response:
         return json.load(response)
 
+EMAIL_FIND_RE = re.compile(r'[A-Za-z0-9.!#$%&\x27*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+
+def contact_sources():
+    """Per-country list sheets read directly, so no single tab has to hold every market."""
+    value=LOCAL_CONFIG.get('contact_sources') or []
+    if not isinstance(value,list):
+        raise ValueError('local_config.json 的 contact_sources 须为数组')
+    result=[];seen=set()
+    for item in value:
+        item=item if isinstance(item,dict) else {}
+        ident=str(item.get('id',''));sheet_id=str(item.get('spreadsheet_id',''))
+        sheet=str(item.get('sheet','')).strip();country=normalize_country(item.get('country'))
+        if not re.fullmatch(r'[a-z][a-z0-9-]{0,30}',ident) or ident in seen:
+            raise ValueError('local_config.json 的 contact_sources：id 须为唯一的小写字母／数字／连字符')
+        if not re.fullmatch(r'[A-Za-z0-9_-]{20,100}',sheet_id) or not sheet or country=='未分类':
+            raise ValueError('local_config.json 的 contact_sources「'+ident+'」须填写 spreadsheet_id、sheet（分页名）和 country')
+        seen.add(ident)
+        result.append({'id':ident,'name':str(item.get('name') or country+' · '+sheet).strip()[:60],
+                       'spreadsheet_id':sheet_id,'sheet':sheet,'country':country,
+                       'type':str(item.get('type','')).strip()[:30]})
+    return result
+
+def source_contacts(source, headers, rows):
+    headers=[str(value).strip() for value in headers]
+    columns={key:next((headers.index(name) for name in names if name in headers),-1) for key,names in SOURCE_COLUMNS.items()}
+    if columns['name']<0 or columns['email']<0:
+        raise ValueError('名单「'+source['name']+'」找不到机构名称或邮箱列；可用列名：'+'／'.join(SOURCE_COLUMNS['name'])+'；'+'／'.join(SOURCE_COLUMNS['email'])+'。原名单已保留。')
+    result=[];used=set()
+    for row in rows:
+        row=row if isinstance(row,list) else []
+        def cell(key):
+            index=columns[key]
+            return str(row[index]).strip() if 0<=index<len(row) else ''
+        name=cell('name')
+        if not name:continue
+        raw_email=cell('email')
+        # Research sheets often hold several addresses with notes in one cell; the first is primary.
+        found=list(dict.fromkeys(address.lower() for address in EMAIL_FIND_RE.findall(raw_email) if EMAIL_RE.fullmatch(address)))
+        # Without an ID column the ID follows the agency name, so renaming a row gives it a new ID.
+        ident=cell('id') or source['id'].upper()+'-'+hashlib.sha1(name.casefold().encode()).hexdigest()[:8]
+        base,number=ident,2
+        while ident in used:
+            ident=base+'-'+str(number);number+=1
+        used.add(ident)
+        result.append({'id':ident,'name':name[:180],'country':normalize_country(cell('country') or source['country']),
+                       'email':found[0] if found else '','other_emails':found[1:],
+                       'email_error':'' if found or not raw_email else '表格邮箱格式无效，请填写完整邮箱。',
+                       'blocked':cell('stop').lower() in ('是','yes','true','1','勿再联系','停止联系'),
+                       'tier':cell('tier')[:10],'source':source['id'],'contact_type':source['type']})
+    return result
+
 def refresh_sheet_contacts():
     with LOCK:
         try:
@@ -583,6 +671,35 @@ def refresh_sheet_contacts():
                 email_error=''
             roster.append({'id':ident,'name':name,'country':country,'email':address,
                            'blocked':bool(row.get('blocked')),'email_error':email_error})
+        source_summary=[]
+        sources=contact_sources()
+        if sources:
+            try:
+                result=sheet_bridge_request({'action':'sources','sources':[{'spreadsheet_id':item['spreadsheet_id'],'sheet':item['sheet']} for item in sources]})
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError('分国名单读取失败：'+type(exc).__name__+'；原名单已保留，可稍后重试。') from None
+            if not result.get('ok') or not isinstance(result.get('sources'),list) or len(result['sources'])!=len(sources):
+                raise ValueError('Sheet 连接还不能读取分国名单：请把 SheetBridge.gs 更新并部署新版本，并在脚本属性 CONTACT_SOURCE_IDS 填入各国名单表 ID；原名单已保留。')
+            emails={row['email'] for row in roster if row['email']}
+            for source,item in zip(sources,result['sources']):
+                if not isinstance(item,dict) or item.get('error'):
+                    reason=str(item.get('error') if isinstance(item,dict) else '返回格式无效')[:200]
+                    raise ValueError('名单「'+source['name']+'」读取失败：'+reason+'；原名单已保留。')
+                added=duplicates=0
+                for row in source_contacts(source,item.get('headers') or [],item.get('rows') or []):
+                    if row['id'] in known:
+                        raise ValueError('机构编号重复：'+row['id']+'（'+source['name']+'）；请修正表格后重试，原名单已保留。')
+                    # One mailbox keeps one history: an address already listed elsewhere is skipped.
+                    if row['email'] and row['email'] in emails:
+                        duplicates+=1;continue
+                    known.add(row['id']);roster.append(row);added+=1
+                    if row['email']:emails.add(row['email'])
+                    elif row['email_error']:invalid_emails+=1
+                source_summary.append({'id':source['id'],'name':source['name'],'count':added,'duplicates':duplicates})
+            if len(roster)>10000:
+                raise ValueError('名单合计超过 10000 行；原名单已保留。')
         previous={row['id']:row for row in contacts()}
         with db() as c:
             snapshot=c.execute("SELECT value FROM preferences WHERE key='sheet_contacts'").fetchone()
@@ -606,7 +723,7 @@ def refresh_sheet_contacts():
             set_pref(c,'contacts_refreshed_at',stamp)
             invalidate_drafts(c)
         return {'ok':True,'count':len(roster),'added':added,'updated':updated,'removed':removed,
-                'invalid_emails':invalid_emails,'refreshed_at':stamp,'source_sheet':'邮件跟踪'}
+                'invalid_emails':invalid_emails,'refreshed_at':stamp,'source_sheet':'邮件跟踪','sources':source_summary}
 
 def add_contact(data):
     name = str(data.get('name', '')).strip()
@@ -727,8 +844,10 @@ def save_template(data):
         raise ValueError('请填写模板名称、语言、主题和正文')
     if '\r' in subject or '\n' in subject or len(body)>100000:
         raise ValueError('主题不能换行，正文不能超过 100000 字符')
-    render(subject,{'name':'示例机构','id':'EXAMPLE'})
-    render(body,{'name':'示例机构','id':'EXAMPLE'})
+    sample={'name':'示例机构','id':'EXAMPLE','coupon_code':'AH11-XX-EXAMP',
+            'campaign_link':'https://hiwin-partners.com/en/'}
+    render(subject,sample)
+    render(body,sample)
     links=str(data.get('links',''));parse_links(links)
     attached=attachment_metadata(data.get('attachments',[]))
     country=normalize_country(data['country']) if data.get('country') else ''
@@ -778,6 +897,75 @@ def delete_template(data):
         c.execute("UPDATE preferences SET value=? WHERE key='template' AND value=?",(fallback,ident))
     return {'ok':True,'id':ident}
 
+def campaign_link(activity_id, country):
+    links=CAMPAIGN_LINKS.get(activity_id) or {}
+    return links.get(normalize_country(country),'')
+
+def ensure_coupon(c, contact, activity_id):
+    """One code per agency record and campaign; a later preview reuses it."""
+    row=c.execute('SELECT code FROM coupons WHERE contact_id=? AND activity_id=?',(contact['id'],activity_id)).fetchone()
+    if row:return row['code']
+    prefix='AH11-'+COUNTRY_CODES.get(normalize_country(contact.get('country')),'XX')+'-'
+    while True:
+        code=prefix+''.join(secrets.choice(COUPON_ALPHABET) for _ in range(5))
+        if not c.execute('SELECT 1 FROM coupons WHERE code=?',(code,)).fetchone():break
+    c.execute('INSERT INTO coupons(code,contact_id,activity_id,name,email,country,created_at) VALUES(?,?,?,?,?,?,?)',
+              (code,contact['id'],activity_id,contact['name'],contact.get('email',''),normalize_country(contact.get('country')),now()))
+    return code
+
+def coupon_language(country):
+    return {'台湾':'tw','中国':'cn','日本':'jp'}.get(normalize_country(country),'en')
+
+def coupon_file(code):
+    if not COUPON_RE.fullmatch(code):return None
+    return next((COUPON_DIR/(code+ext) for ext in ('.pdf','.jpg','.png') if (COUPON_DIR/(code+ext)).is_file()),None)
+
+def coupon_attachment(code):
+    path=coupon_file(code)
+    if not path:return None
+    content=path.read_bytes()
+    return {'name':'Coupon-'+path.name,'file':path.name,'size':len(content),
+            'sha256':hashlib.sha256(content).hexdigest(),'mime':mimetypes.guess_type(path.name)[0] or 'application/octet-stream'}
+
+def read_coupon_attachment(metadata):
+    try:
+        content=(COUPON_DIR/Path(metadata['file']).name).read_bytes()
+    except OSError:
+        raise ValueError('coupon 文件 '+metadata['file']+' 已丢失，请重新生成后预览并批准') from None
+    if hashlib.sha256(content).hexdigest()!=metadata['sha256'] or len(content)!=metadata['size']:
+        raise ValueError('coupon 文件 '+metadata['file']+' 已改变，请重新预览并批准')
+    return content
+
+def generate_coupons(data):
+    """Create codes before preview, plus a job list for the coupon renderer (render.js)."""
+    activity=activity_fields(data.get('activity_id') or '')
+    ids=data.get('ids')
+    if not isinstance(ids,list) or not ids:
+        raise ValueError('请先勾选收件人')
+    roster={row['id']:row for row in contacts()}
+    if any(ident not in roster for ident in ids):
+        raise ValueError('联系人已变化，请刷新页面后重试')
+    rows=[]
+    with LOCK,db() as c:
+        for ident in dict.fromkeys(ids):
+            contact=roster[ident]
+            code=ensure_coupon(c,contact,activity['activity_id'])
+            rows.append({'code':code,'agency':contact['name'],'email':contact.get('email',''),
+                         'country':contact['country'],'lang':coupon_language(contact['country'])})
+    jobs=[{'lang':row['lang'],'code':row['code'],'agency':row['agency'],'out':str(COUPON_DIR/row['code'])} for row in rows]
+    return {'ok':True,'activity_id':activity['activity_id'],'count':len(rows),'coupons':rows,'jobs':jobs,
+            'coupon_dir':str(COUPON_DIR),'existing_files':sum(bool(coupon_file(row['code'])) for row in rows)}
+
+def coupon_rows():
+    with db() as c:
+        rows=[dict(row) for row in c.execute('SELECT * FROM coupons ORDER BY created_at,code')]
+        sent={}
+        for row in c.execute("SELECT coupon_code,min(sent_at) AS first_sent FROM messages WHERE coupon_code<>'' AND sent_at IS NOT NULL AND sent_at<>'' GROUP BY coupon_code"):
+            sent[row['coupon_code']]=row['first_sent']
+    for row in rows:
+        row['first_sent_at']=sent.get(row['code'],'')
+    return rows
+
 def render(template, contact):
     account=next((row for row in mail_accounts() if row['email']==SETTINGS['sender']),None)
     sender_name=account['label'] if account else SETTINGS['sender']
@@ -789,12 +977,21 @@ def render(template, contact):
     value = value.replace('{{partner_website}}',partner_website(contact.get('website_country',contact.get('country'))))
     value = value.replace('{{sender_whatsapp_phone}}',profile['effective_whatsapp']['phone'])
     value = value.replace('{{sender_whatsapp}}',profile['effective_whatsapp']['url'])
+    for name,key,missing in (('coupon_code','coupon_code','专属 coupon 码只能在生成预览时按收件人生成'),
+                             ('campaign_link','campaign_link','当前联系目的没有为这个国家设置追踪链接（campaign_links.json）'),
+                             ('company_address','company_address','请在 local_config.json 填写 company_address（公司地址，用于退订说明）'),
+                             ('company_address_en','company_address_en','请在 local_config.json 填写 company_address_en（英文公司地址）')):
+        if '{{'+name+'}}' in value:
+            replacement=contact.get(key) or COMPANY_ADDRESS.get(name,'')
+            if not replacement:
+                raise ValueError(missing)
+            value=value.replace('{{'+name+'}}',replacement)
     if '{{sender_line}}' in value:
         if not profile.get('line_url'):
             raise ValueError('当前员工尚未配置 LINE 联系方式，请先设置后再预览台湾版。')
         value = value.replace('{{sender_line}}',profile['line_url'])
     if re.search(r'\{\{.*?\}\}', value):
-        raise ValueError('模板存在未替换变量；支持 agency_name、test_id、sender_name、sender_email、sender_contact_email、sender_line、sender_whatsapp、sender_whatsapp_phone、partner_website')
+        raise ValueError('模板存在未替换变量；支持 agency_name、test_id、sender_name、sender_email、sender_contact_email、sender_line、sender_whatsapp、sender_whatsapp_phone、partner_website、campaign_link、coupon_code、company_address、company_address_en')
     return value
 
 def stored_contact(key):
@@ -1071,9 +1268,25 @@ def create_batch(data):
         raise ValueError('当前模板仅适用于 '+template_country+'；请按国家分批，或改用通用模板。')
     ident = secrets.token_hex(8)
     seen, rendered = set(), []
+    personalised=' '.join(str(data.get(key,'')) for key in ('subject','body','links'))
+    needs_coupon='{{coupon_code}}' in personalised
+    shared_size=sum(file['size'] for file in attached)
     for r in roster:
         if r['country']=='测试' and template_country:
             r={**r,'website_country':template_country}
+        code,personal='',[]
+        if needs_coupon:
+            with db() as c:
+                code=ensure_coupon(c,r,activity['activity_id'])
+            # With a coupons/ folder present, every recipient must have their own coupon file.
+            if COUPON_DIR.is_dir():
+                coupon=coupon_attachment(code)
+                if not coupon:
+                    raise ValueError('coupons 文件夹里缺少「'+r['name']+'」的 coupon 文件 '+code+'.pdf；请先生成，或移走 coupons 文件夹只在正文写码。')
+                if shared_size+coupon['size']>MAX_ATTACHMENT_BYTES:
+                    raise ValueError('加上 coupon 文件后附件超过 10 MB，请压缩附件')
+                personal=[coupon]
+        r={**r,'coupon_code':code,'campaign_link':campaign_link(activity['activity_id'],r.get('website_country',r['country']))}
         address = r['email'].lower()
         if not EMAIL_RE.fullmatch(address) or address in seen:
             raise ValueError('邮箱无效或同批邮箱重复')
@@ -1095,6 +1308,7 @@ def create_batch(data):
                          'country':r['country'],'subject': subject, 'body': plain_text_body(body),'links':actual_links,
                          'body_sections':body_sections(body,is_taiwan_template(data)),
                          'partner_website':partner_website(r.get('website_country',r['country'])),
+                         'coupon_code':code,'personal_attachments':personal,
                          'html':email_html(body,signature,is_taiwan_template(data))})
     payload = {'sender': SETTINGS['sender'], 'messages': rendered,'attachments':attached,
                'language':language,'template_id':str(data.get('template_id','')),'country':template_country,
@@ -1215,14 +1429,15 @@ def check_send(ident, scheduled_at=None):
 def insert_message_rows(c, ident, payload, roster, scheduled_at=''):
     for m in payload['messages']:
         kind=m.get('message_type') or ('test' if test_recipient(m,roster) else 'formal')
-        c.execute('INSERT INTO messages(id,batch_id,contact_id,name,recipient,subject,body,status,country,attachments,sender,message_type,send_mode,scheduled_at,recipient_timezone,activity_id,activity_name,activity_purpose,company_id,email_role,contact_name,contact_title,template_id,template_name,template_language) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        c.execute('INSERT INTO messages(id,batch_id,contact_id,name,recipient,subject,body,status,country,attachments,sender,message_type,send_mode,scheduled_at,recipient_timezone,activity_id,activity_name,activity_purpose,company_id,email_role,contact_name,contact_title,template_id,template_name,template_language,coupon_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                   (make_msgid(domain=payload['sender'].split('@')[1]),ident,m['contact_id'],m['name'],m['recipient'],m['subject'],m['body'],
-                   '待定时发送' if scheduled_at else '待发送',m.get('country','未分类'),json.dumps(payload.get('attachments',[]),ensure_ascii=False),
+                   '待定时发送' if scheduled_at else '待发送',m.get('country','未分类'),json.dumps(payload.get('attachments',[])+m.get('personal_attachments',[]),ensure_ascii=False),
                    payload['sender'],kind,'scheduled' if scheduled_at else 'immediate',scheduled_at,
                    m.get('recipient_timezone',LOCAL_TIMEZONES.get(m.get('country'),'')),
                    payload.get('activity_id',''),payload.get('activity_name',''),payload.get('activity_purpose',''),
                    m.get('company_id',''),m.get('email_role',''),m.get('contact_name',''),m.get('contact_title',''),
-                   payload.get('template_id',''),payload.get('template_name',''),payload.get('template_language',payload.get('language',''))))
+                   payload.get('template_id',''),payload.get('template_name',''),payload.get('template_language',payload.get('language','')),
+                   m.get('coupon_code','')))
 
 def schedule_batch(ident, scheduled_at, confirmation):
     with LOCK, db() as c:
@@ -1304,6 +1519,8 @@ def send_batch(ident, transport=None, pause=8, confirmation=None, scheduled=Fals
                 if not task or task['status']!='running' or task['batch_digest']!=batch['digest']:
                     raise ValueError('定时任务未授权或已执行')
             attachment_contents=[(file,read_attachment(file)) for file in payload.get('attachments',[])]
+            personal_contents={(item['contact_id'],item['recipient']):[(file,read_coupon_attachment(file)) for file in item.get('personal_attachments',[])]
+                               for item in payload['messages']}
             signature=payload.get('line_signature') or payload.get('whatsapp_signature')
             qr_content=read_line_qr(signature) if signature else None
             current_contacts = contacts()
@@ -1329,6 +1546,9 @@ def send_batch(ident, transport=None, pause=8, confirmation=None, scheduled=Fals
                 message = EmailMessage()
                 message['From'], message['To'] = payload['sender'], row['recipient']
                 message['Subject'], message['Message-ID'], message['Date'] = row['subject'], row['id'], formatdate(localtime=True)
+                if payload.get('activity_id') in BULK_ACTIVITIES:
+                    # Lets mail clients show an unsubscribe button; the reply is detected as an unsubscribe.
+                    message['List-Unsubscribe'] = '<mailto:'+payload['sender']+'?subject=unsubscribe>'
                 message.set_content(row['body'])
                 frozen=next(item for item in payload['messages'] if item['contact_id']==row['contact_id'])
                 message.add_alternative(frozen.get('html') or email_html(row['body'],signature),subtype='html')
@@ -1337,7 +1557,7 @@ def send_batch(ident, transport=None, pause=8, confirmation=None, scheduled=Fals
                     filename='HIWIN-'+signature.get('channel','LINE')+('.jpg' if subtype=='jpeg' else '.png')
                     message.get_payload()[-1].add_related(qr_content,maintype='image',subtype=subtype,
                         cid='<'+signature['cid']+'>',disposition='inline',filename=filename)
-                for file,content in attachment_contents:
+                for file,content in attachment_contents+personal_contents.get((row['contact_id'],row['recipient']),[]):
                     maintype,subtype=file['mime'].split('/',1)
                     message.add_attachment(content,maintype=maintype,subtype=subtype,filename=file['name'])
                 with db() as c:
@@ -1410,6 +1630,7 @@ def log_rows():
             '结果待核对':'检查已发送邮件及收件情况，核对后再决定是否重发',
             '退信':'核对退信原因，通过电话／官网核实收件邮箱',
             '已回复':'查看来信并人工跟进',
+            '退订':'对方要求退订，不再发送推广邮件',
         }.get(row['status'],'查看发送状态并完成当前操作')
         row['reply_detail']={'text':row['reply_text'],'sender':row['reply_sender'],'subject':row['reply_subject'],
                              'received_at':row['reply_date'],'detected_at':row['reply_at'],
@@ -1600,6 +1821,17 @@ def incoming_text(msg):
         value=html.unescape(re.sub(r'<[^>]+>','',value))
     return value.replace('\r\n','\n').strip()[:32000]
 
+UNSUBSCRIBE_RE = re.compile(r'unsubscribe|opt[ -]?out|remove me|stop sending|退订|退訂|取消订阅|取消訂閱|配信停止|配信不要|不要再寄|不要再发|請勿再寄|请勿再寄',re.I)
+QUOTE_START_RE = re.compile(r'(?im)^(?:>|On .{0,200}wrote:|-{2,} ?Original Message|From:|寄件者[:：]|发件人[:：]|差出人[:：]|.{0,120}(?:寫道|写道)[:：]?$)')
+
+def is_unsubscribe(msg, text):
+    """Our own footer mentions unsubscribing, so only the sender's new, short text counts."""
+    if UNSUBSCRIBE_RE.search(str(msg.get('Subject',''))):
+        return True
+    match=QUOTE_START_RE.search(text)
+    own=(text[:match.start()] if match else text).strip()
+    return len(own)<=300 and bool(UNSUBSCRIBE_RE.search(own))
+
 def record_incoming(raw, sender=None):
     sender=sender or SETTINGS['sender']
     msg=BytesParser(policy=policy.default).parsebytes(raw)
@@ -1613,6 +1845,8 @@ def record_incoming(raw, sender=None):
             return 0
         matched=[r for r in c.execute('SELECT * FROM messages WHERE sender=?',(sender,)) if r['id'] in refs]
         kind,step=classify(msg)
+        if kind=='已回复' and is_unsubscribe(msg,text):
+            kind,step='退订','对方要求退订：不再发送推广邮件'
         reference_match=bool(matched)
         if not matched:
             address=parseaddr(msg.get('From',''))[1].lower()
@@ -1621,7 +1855,7 @@ def record_incoming(raw, sender=None):
                 kind,step='待人工匹配','同邮箱来信没有原邮件引用，请人工确认关联'
         updated=0
         for row in matched:
-            row_kind,row_step,reason,stop=kind,step,'',kind=='已回复'
+            row_kind,row_step,reason,stop=kind,step,'',kind in ('已回复','退订')
             if reference_match and is_delivery_notice(msg):
                 row_kind,row_step,reason,stop=delivery_result(msg,row['recipient'])
             if row['reply_status']=='已回复' or row['status']=='已停止':
@@ -1631,12 +1865,12 @@ def record_incoming(raw, sender=None):
                 continue
             if row_kind in ('自动回复','待人工匹配','投递通知') and row['reply_status']=='退信':
                 continue
-            state='退信' if row_kind=='退信' else ('已回复' if row_kind=='已回复' else row['status'])
+            state='退信' if row_kind=='退信' else ('已回复' if row_kind in ('已回复','退订') else row['status'])
             c.execute('UPDATE messages SET status=?,reply_status=?,reply_at=?,next_step=?,error=?,reply_text=?,reply_sender=?,reply_subject=?,reply_date=?,reply_message_id=?,reply_match_reason=?,sheet_synced=0 WHERE id=?',
                       (state,row_kind,now(),row_step,reason or row['error'],text,str(msg.get('From','')),str(msg.get('Subject','')),
                        str(msg.get('Date','')),mail_id,'邮件引用匹配' if reference_match else '同邮箱来信，待人工确认关联',row['id']))
             if stop:
-                record_stop(c,row['recipient'],'human_reply' if row_kind=='已回复' else 'address_invalid',row['id'])
+                record_stop(c,row['recipient'],{'已回复':'human_reply','退订':'unsubscribed'}.get(row_kind,'address_invalid'),row['id'])
             updated+=1
         if matched:
             c.execute('INSERT INTO inbox_events VALUES(?,?)',(event_id,now()))
@@ -1779,6 +2013,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/api/records':
             return self.respond({'messages':log_rows(),'send_progress':send_progress(),
                                  'contacts':contacts(),'activities':activity_rows()})
+        if self.path == '/api/coupons':
+            return self.respond({'coupons':coupon_rows()})
         if urllib.parse.urlsplit(self.path).path == '/api/send-progress':
             ident=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('id',[None])[0]
             progress=send_progress(ident)
@@ -1838,6 +2074,7 @@ POST_ROUTES = {
     '/api/sync': (lambda d: sync_sheet(), False, False),
     '/api/inbox': (lambda d: check_inbox(), True, True),
     '/api/stop': (lambda d: stop_contact(d), False, False),
+    '/api/coupons/generate': (lambda d: generate_coupons(d), False, False),
 }
 
 if __name__ == '__main__':

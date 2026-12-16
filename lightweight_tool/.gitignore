@@ -11,3 +11,4 @@ sender_contacts.json
 local_config.json
 .env*
 *.png
+coupons/

@@ -16,6 +16,8 @@
 !/lightweight_tool/test_contact_groups.js
 !/lightweight_tool/test_workflow_backend.py
 !/lightweight_tool/test_workflow_ui.js
+!/lightweight_tool/test_campaign.py
+!/lightweight_tool/campaign_links.json
 !/lightweight_tool/default_templates.json
 !/lightweight_tool/SheetBridge.gs
 !/lightweight_tool/README.md

@@ -50,6 +50,25 @@
 | 德国 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=de_agency_2026q4 | https://hiwin-partners.com/en/?utm_source=email&utm_medium=outreach&utm_campaign=de_agency_2026q4 |
 | 丹麦 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=dk_agency_2026q4 | https://hiwin-partners.com/en/?utm_source=email&utm_medium=outreach&utm_campaign=dk_agency_2026q4 |
 
+## 旅行社免费试住推广（2026-12 起，专属 coupon）
+邮件工具的联系目的「旅行社免费试住推广」用这些链接：模板正文写 `{{campaign_link}}`，工具按收件人国家换成下表的链接（表和 `lightweight_tool/campaign_links.json` 一致，测试会核对）。都指向「合作方式」页。菲律宾先用英文页；「测试」只给测试邮箱用，不进周报。
+| 国家／地区 | 链接 |
+|---|---|
+| 台湾 | https://hiwin-partners.com/tw/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=tw_agencytrial_2026q4 |
+| 日本 | https://hiwin-partners.com/jp/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=jp_agencytrial_2026q4 |
+| 泰国 | https://hiwin-partners.com/th/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=th_agencytrial_2026q4 |
+| 马来西亚 | https://hiwin-partners.com/my/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=my_agencytrial_2026q4 |
+| 韩国 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=kr_agencytrial_2026q4 |
+| 美国 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=us_agencytrial_2026q4 |
+| 加拿大 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=ca_agencytrial_2026q4 |
+| 澳大利亚 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=au_agencytrial_2026q4 |
+| 阿联酋 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=ae_agencytrial_2026q4 |
+| 印度 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=in_agencytrial_2026q4 |
+| 新加坡 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=sg_agencytrial_2026q4 |
+| 菲律宾 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=ph_agencytrial_2026q4 |
+| 越南 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=vn_agencytrial_2026q4 |
+| 测试 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=agencytrial_test |
+
 ## 日本订房方（日资总部访日部门、地接、床位平台）
 | 用途 | 链接 |
 |---|---|

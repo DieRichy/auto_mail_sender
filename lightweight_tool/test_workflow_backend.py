@@ -263,7 +263,7 @@ class WorkflowBackendTests(unittest.TestCase):
         handler.path='/api/records'
         handler.do_GET()
         value=handler.respond.call_args.args[0]
-        self.assertEqual({row['id'] for row in value['activities']},{'itf-2026','first-contact','responsible-followup'})
+        self.assertEqual({row['id'] for row in value['activities']},{'itf-2026','first-contact','responsible-followup','trial-stay-2026q4'})
         self.assertEqual(next(row for row in value['contacts'] if row['id']=='SG-007')['history']['accepted_count'],1)
         self.assertEqual(value['messages'][0]['activity_id'],'itf-2026')
 
