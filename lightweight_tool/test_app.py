@@ -32,6 +32,42 @@ class WorkflowTests(unittest.TestCase):
         app.DB_PATH=self.old;app.ROOT=self.old_root;app.DEFAULT_WHATSAPP=self.old_whatsapp;self.temp.cleanup()
     def preview(self):
         return app.create_batch({'ids':['TEST-20261002-001'], 'subject':'Test {{agency_name}} {{test_id}}', 'body':'Hello {{agency_name}}'})
+    def test_contact_name_placeholder_falls_back_to_agency(self):
+        self.assertEqual(app.render('Dear {{contact_name}}',{'name':'Example Agency','id':'X'}),'Dear Example Agency')
+        self.assertEqual(app.render('Dear {{contact_name}}',{'name':'Example Agency','id':'X','contact_name':''}),'Dear Example Agency')
+        self.assertEqual(app.render('Dear {{contact_name}}',{'name':'Example Agency','id':'X','contact_name':' Harry '}),'Dear Harry')
+    def test_starter_template_keeps_purpose_and_seeds_country_default(self):
+        with app.db() as c:
+            row=c.execute("SELECT activity_id,country FROM templates WHERE id='outreach-sg-card'").fetchone()
+        self.assertEqual((row['activity_id'],row['country']),('responsible-followup','新加坡'))
+        self.assertEqual(app.app_state()['activity_country_templates']['responsible-followup']['新加坡'],'outreach-sg-card')
+        self.assertEqual(app.app_state()['activity_country_templates']['responsible-followup']['泰国'],'outreach-th-card')
+        # A choice the user already made for that purpose and country is never overwritten by re-seeding.
+        with app.db() as c:
+            app.set_pref(c,'activity-country-template:responsible-followup:新加坡','template-user')
+            c.execute("DELETE FROM templates WHERE id='outreach-sg-card'")
+        app.initialize()
+        self.assertEqual(app.app_state()['activity_country_templates']['responsible-followup']['新加坡'],'template-user')
+    def test_bilingual_chinese_english_template_gets_whatsapp_signature(self):
+        self.assertIsNotNone(app.whatsapp_signature({'template_id':'outreach-sg-card','language':'简体中文＋英文','body':'Hello'}))
+        self.assertIsNone(app.whatsapp_signature({'template_id':'outreach-th-card','language':'泰文＋英文','body':'LINE: {{sender_line}}'}))
+        self.assertIsNone(app.whatsapp_signature({'template_id':'outreach-zh-west-ca','language':'繁體中文','body':'Hello'}))
+    def test_same_mailbox_can_be_added_once_per_country(self):
+        first=app.add_contact({'country':'泰国','name':'My inbox TH','email':'Me@Example.com'})
+        self.assertEqual(first['other_countries'],[])
+        second=app.add_contact({'country':'新加坡','name':'My inbox SG','email':'me@example.com'})
+        self.assertEqual(second['other_countries'],['泰国'])
+        third=app.add_contact({'country':'Kazakhstan','name':'My inbox KZ','email':'me@example.com'})
+        self.assertEqual(third['other_countries'],['新加坡','泰国'])
+        with self.assertRaisesRegex(ValueError,'泰国'):
+            app.add_contact({'country':' 泰国 ','name':'Again','email':'ME@example.com'})
+        rows=[row for row in app.contacts() if row['email']=='me@example.com']
+        self.assertEqual(sorted(row['country'] for row in rows),sorted(['泰国','新加坡','Kazakhstan']))
+        # Each copy previews with its own country's template; one copy per batch.
+        batch=app.create_batch({'ids':[second['id']],'subject':'Hi {{agency_name}}','body':'{{partner_website}}','country':'新加坡'})
+        self.assertEqual(batch['messages'][0]['country'],'新加坡')
+        with self.assertRaises(ValueError):
+            app.create_batch({'ids':[first['id'],second['id']],'subject':'Hi','body':'Hello'})
     def approved(self):
         batch=self.preview(); app.approve_batch(batch['id'],batch['digest']); return batch
     def real_approved(self):

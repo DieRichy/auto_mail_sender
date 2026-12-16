@@ -454,8 +454,15 @@ def initialize():
         for template in json.loads((ROOT / 'default_templates.json').read_text()):
             if c.execute('SELECT 1 FROM deleted_templates WHERE id=?',(template['id'],)).fetchone():
                 continue
-            c.execute('INSERT OR IGNORE INTO templates(id,name,language,subject,body,country) VALUES(?,?,?,?,?,?)',
-                      tuple(template[k] for k in ('id','name','language','subject','body'))+(template.get('country',''),))
+            activity_id=str(template.get('activity_id','') or '')
+            activity_fields(activity_id,allow_empty=True)
+            inserted=c.execute('INSERT OR IGNORE INTO templates(id,name,language,subject,body,country,activity_id) VALUES(?,?,?,?,?,?,?)',
+                      tuple(template[k] for k in ('id','name','language','subject','body'))+(template.get('country',''),activity_id)).rowcount
+            # A starter template with a purpose and a country becomes that purpose's default for the country,
+            # unless the user already picked one.
+            if inserted and activity_id and template.get('country'):
+                c.execute('INSERT OR IGNORE INTO preferences VALUES(?,?)',
+                          ('activity-country-template:'+activity_id+':'+normalize_country(template['country']),template['id']))
             # Upgrade only an unchanged starter template; preserve the user's edits.
             old_body=template['body'].replace('{{sender_name}}',DEFAULT_SENDER_NAME)
             c.execute('UPDATE templates SET body=? WHERE id=? AND name=? AND language=? AND subject=? AND body=?',
@@ -734,12 +741,16 @@ def add_contact(data):
     if address and not EMAIL_RE.fullmatch(address):
         raise ValueError('收件邮箱格式不正确')
     with LOCK:
-        if address and any(row['email'].lower() == address for row in contacts()):
-            raise ValueError('这个邮箱已在名单中，请直接选择已有机构')
+        # The same mailbox may be added once per country (e.g. one inbox used to check every
+        # country's template); a second copy in the same country is almost always a mistake.
+        same=[row for row in contacts() if address and row['email'].lower() == address]
+        if any(normalize_country(row.get('country')) == country for row in same):
+            raise ValueError('这个邮箱已在「'+country+'」名单中，请直接选择已有联系人；换一个国家／地区可以再新增')
         ident = 'LOCAL-' + secrets.token_hex(8)
         with db() as c:
             c.execute('INSERT INTO extra_contacts(id,name,email,country) VALUES(?,?,?,?)', (ident,name,address,country))
-    return {'id':ident,'name':name,'email':address,'country':country}
+    other_countries=sorted({normalize_country(row.get('country')) for row in same})
+    return {'id':ident,'name':name,'email':address,'country':country,'other_countries':other_countries}
 
 def delete_contacts(ids):
     if not isinstance(ids,list) or not ids or any(not isinstance(ident,str) or not ident for ident in ids):
@@ -972,6 +983,8 @@ def render(template, contact):
     profile=contact_config()
     sender_name=profile.get('signature_name') or sender_name
     value = template.replace('{{agency_name}}', contact['name']).replace('{{test_id}}', contact['id'])
+    # Name-card follow-ups greet the person; fall back to the agency name when no name is on file.
+    value = value.replace('{{contact_name}}', str(contact.get('contact_name') or '').strip() or contact['name'])
     value = value.replace('{{sender_name}}',sender_name).replace('{{sender_email}}',SETTINGS['sender'])
     value = value.replace('{{sender_contact_email}}',profile.get('contact_email') or SETTINGS['sender'])
     value = value.replace('{{partner_website}}',partner_website(contact.get('website_country',contact.get('country'))))
@@ -991,7 +1004,7 @@ def render(template, contact):
             raise ValueError('当前员工尚未配置 LINE 联系方式，请先设置后再预览台湾版。')
         value = value.replace('{{sender_line}}',profile['line_url'])
     if re.search(r'\{\{.*?\}\}', value):
-        raise ValueError('模板存在未替换变量；支持 agency_name、test_id、sender_name、sender_email、sender_contact_email、sender_line、sender_whatsapp、sender_whatsapp_phone、partner_website、campaign_link、coupon_code、company_address、company_address_en')
+        raise ValueError('模板存在未替换变量；支持 agency_name、contact_name、test_id、sender_name、sender_email、sender_contact_email、sender_line、sender_whatsapp、sender_whatsapp_phone、partner_website、campaign_link、coupon_code、company_address、company_address_en')
     return value
 
 def stored_contact(key):
@@ -1087,7 +1100,9 @@ def line_signature(data):
 def whatsapp_signature(data):
     if is_taiwan_template(data):
         return None
-    if data.get('template_id') not in ('outreach-en','test-en') and not str(data.get('language','')).lower().startswith(('en','英语','英語','英文')):
+    language=str(data.get('language','')).lower()
+    # Bilingual templates such as 简体中文＋英文 also carry the English WhatsApp signature.
+    if data.get('template_id') not in ('outreach-en','test-en') and not language.startswith('en') and not any(word in language for word in ('english','英语','英語','英文')):
         return None
     profile=contact_config()['effective_whatsapp']
     return make_signature(profile['url'],profile['qr'],'WhatsApp') if profile.get('qr') else None

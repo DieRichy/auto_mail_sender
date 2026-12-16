@@ -13,7 +13,7 @@
 链接已在 2026-10-15 测试，可以正常打开。不需要改网站。
 
 ## 怎么选
-- 给台湾旅行社：用繁中页面（/tw/）。给东南亚或英文市场：用英文页面（/en/），或对应语言页面（/my/ /th/ /id/ /ph/）。
+- 给台湾旅行社：用繁中页面（/tw/）。给新加坡华人同业的中文段落：用简中页面（/cn/）。给东南亚或英文市场：用英文页面（/en/），或对应语言页面（/my/ /th/ /id/ /ph/）。
 - 邮件正文第一个链接建议用「合作方式」页（价格、取消政策、团体住宿都在这页）。
 - 链接里的参数不要删，也不要改大小写。
 
@@ -73,6 +73,14 @@
 | 用途 | 链接 |
 |---|---|
 | 日文开发邮件 | https://hiwin-partners.com/jp/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=jp_landoperator_2026q4 |
+
+## 名片跟进（新加坡／泰国名片联系人，2026-10-26 起）
+邮件工具里的「英文＋中文 · 新加坡名片跟进」「泰文＋英文 · 泰国名片跟进」两个模板用这组链接；和冷开发的 sg_agency／th_agency 分开，周报能看出名片联系人和陌生开发各点进来几个。
+| 用途 | 链接 |
+|---|---|
+| 新加坡名片跟进 · 英文合作方式（英文段落） | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=sg_namecard_2026q4 |
+| 新加坡名片跟进 · 简中合作方式（中文段落） | https://hiwin-partners.com/cn/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=sg_namecard_2026q4 |
+| 泰国名片跟进 · 泰文合作方式 | https://hiwin-partners.com/th/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=th_namecard_2026q4 |
 
 ## 商谈会（预留，报名后再启用）
 | 活动 | 链接 |
