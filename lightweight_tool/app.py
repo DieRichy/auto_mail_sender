@@ -60,7 +60,7 @@ COUPON_DIR = ROOT / 'coupons'
 COMPANY_ADDRESS = {'company_address':str(LOCAL_CONFIG.get('company_address') or
                        '〒542-0081 大阪府大阪市中央区南船場3丁目12番14号 クオーツ心斎橋13階 株式会社HIWIN').strip(),
                    'company_address_en':str(LOCAL_CONFIG.get('company_address_en') or
-                       'HIWIN Co., Ltd., 13F Quartz Shinsaibashi, 3-12-14 Minamisenba, Chuo-ku, Osaka 542-0081, Japan').strip()}
+                       'HIWIN Inc., 13F Quartz Shinsaibashi, 3-12-14 Minamisenba, Chuo-ku, Osaka 542-0081, Japan').strip()}
 # Promotional campaigns get a List-Unsubscribe header; one-to-one and other mail stay as before.
 BULK_ACTIVITIES = frozenset({'trial-stay-2026q4'})
 # Per-country UTM links come from docs/tracking-links.md (tests check they match).
@@ -1157,7 +1157,7 @@ def body_sections(body, taiwan=False):
         parts.extend([{'kind':'text','text':content.rstrip()}, {'kind':'divider'},
                       {'kind':'text','text':marker.strip()}])
         for index,line in enumerate(signature.split('\n')):
-            kind='signature-name' if index==0 else 'contact' if line.startswith(('Email:','Email：','LINE:','LINE：','WhatsApp:','HIWIN 公司官網：','HIWIN corporate website:','株式会社 HIWIN 公司官網：','HIWIN Co., Ltd. corporate website:')) else 'text'
+            kind='signature-name' if index==0 else 'contact' if line.startswith(('Email:','Email：','LINE:','LINE：','WhatsApp:','HIWIN 公司官網：','HIWIN corporate website:','株式会社 HIWIN 公司官網：','HIWIN Co., Ltd. corporate website:','HIWIN Inc. corporate website:')) else 'text'
             parts.append({'kind':kind,'text':line.upper() if kind=='signature-name' else line})
     else:
         parts.append({'kind':'text','text':body})
@@ -1193,7 +1193,7 @@ def inline_runs(text, emphasize=False, bold=False, italic=False):
              r'|(?P<em>(?<!\*)\*(?!\*)(?=\S)[^\n*]+?(?<=\S)\*(?!\*))'
              r'|(?P<url>https?://[^\s<>。，；、）\]]+)'
              r'|(?P<email>[A-Za-z0-9.!#$%&\x27*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})'
-             r'|(?P<brand>株式会社[ \t]*HIWIN\b|\bHIWIN[ \t]+Co\.,[ \t]*Ltd\.|\b(?:Apartment[ \t]+Hotel[ \t]+11|HIWIN)\b)')
+             r'|(?P<brand>株式会社[ \t]*HIWIN\b|\bHIWIN[ \t]+Co\.,[ \t]*Ltd\.|\bHIWIN[ \t]+Inc\.|\b(?:Apartment[ \t]+Hotel[ \t]+11|HIWIN)\b)')
     runs=[]
     def literal(value, **extras):
         if value:
