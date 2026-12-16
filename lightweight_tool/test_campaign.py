@@ -168,6 +168,10 @@ class SourceTests(unittest.TestCase):
             self.refresh({'ok':True,'sources':[{'headers':['名称','邮箱'],'rows':[]},{'error':'找不到分页「日本地接」'}]})
         self.assertEqual(app.contacts(),before)
 
+    def test_country_aliases_match_links_and_codes(self):
+        self.assertEqual(app.normalize_country('澳洲'),'澳大利亚')
+        self.assertIn(app.normalize_country('澳洲'),app.CAMPAIGN_LINKS[TRIAL])
+
     def test_without_sources_only_the_master_list_is_read(self):
         calls=[]
         def respond(payload):

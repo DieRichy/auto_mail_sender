@@ -289,7 +289,7 @@ def normalize_country(value):
     value = str(value or '').strip() or '未分类'
     if value in ('台灣', '臺灣', '台湾'):
         return '台湾'
-    return '印度尼西亚' if value == '印尼' else value
+    return {'印尼':'印度尼西亚','澳洲':'澳大利亚'}.get(value, value)
 
 def now():
     return datetime.now(ZoneInfo('Asia/Tokyo')).isoformat(timespec='seconds')
