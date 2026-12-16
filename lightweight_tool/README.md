@@ -50,6 +50,32 @@ ITF 参展商联系人并入同一「邮件跟踪」后，在「快捷名单」�
 
 没有该文件时只显示内置台北名单；格式错误时保留内置名单并明确显示配置加载错误。修正文件后刷新工具网页即可，无需重新部署 Apps Script。快捷名单只控制收件人筛选，选完后仍需核对邮件模板并重新预览批准。
 
+## 分国名单（不用全部并进总表）
+
+各国名单可以留在各自的 Google 表格里，工具直接读取，不用再并进「邮件跟踪」。发送和回复记录仍然只有一份（本地数据库和「轻量工具日志」），所以同一个邮箱不管来自哪张表，历史、停止联系和防重复都照常生效。
+
+1. 在本机 `local_config.json` 加 `contact_sources`（格式见 `local_config.example.json`）：每个分页一项，写 `id`（小写英文，如 `kr`、`kr-land`）、显示名 `name`、`country`、可选 `type`（如 旅行社／日本地接）、表格 ID `spreadsheet_id` 和分页名 `sheet`。
+2. 在 Apps Script 项目保存新版 `SheetBridge.gs`，部署新版本（原 URL 和密钥不变），并在脚本属性加 `CONTACT_SOURCE_IDS`：这些表格的 ID，用逗号分隔。不在这个列表里的表格，即使签名正确也读不到。
+3. 重启工具，点「从 Google Sheet 刷新名单」。提示里会列出每张分表读到几家、几家因邮箱已在其他名单而跳过。
+
+读取规则：名称列用「机构名称／旅行社／品牌／名称」，邮箱列用「收件邮箱／公开邮箱／邮箱」，可选「机构编号／编号」「分级」「国家」「勿再联系」。一格里有多个邮箱时用第一个，其余只作参考。没有编号列时，编号按机构名称生成，所以改名会变成新机构（历史仍按邮箱保留）。任何一张表读取失败，整次刷新取消，原名单保留。
+
+每张分表会自动成为一个快捷名单（例如「韩国 · 旅行社」），只在你选它的时候才出现在列表里；搜索框可以搜「A级」或「日本地接」。没有配置 `contact_sources` 时，工具和以前完全一样，只读「邮件跟踪」。
+
+## 旅行社免费试住推广：专属 coupon 码、追踪链接与退订
+
+联系目的选「旅行社免费试住推广」。模板里可以用：
+
+- `{{coupon_code}}`：每家旅行社（每个机构编号）在这个活动里一个唯一码，例如 `AH11-SG-7K3QM`。第一次预览或点「生成专属 coupon 码」时生成，之后一直沿用；换一个活动会另发新码。码记录在每封邮件里，同步到「轻量工具日志」的「优惠码」列；`/api/coupons` 可查全部码和首次发送时间。
+- `{{campaign_link}}`：按收件人国家换成 `docs/tracking-links.md` 里本活动的追踪链接（与 `campaign_links.json` 一致）。没有设置链接的国家会报错，不会留空。
+- `{{company_address}}`／`{{company_address_en}}`：公司地址（日文／英文，来自官网），用于正文末尾的退订说明。可在 `local_config.json` 改。
+
+只有这个推广活动的邮件会带 `List-Unsubscribe` 邮件头（收件人可以一键回信退订）；单封、首次合作、ITF 等其他邮件不加。对方回信主题写 unsubscribe，或只回一句「退订／unsubscribe／配信停止」之类，检查回复时会标为「退订」并停止联系这个邮箱；引用我们原邮件里的退订说明不算。
+
+coupon 文件（每家一份）：勾选旅行社后点「生成专属 coupon 码」，会下载 `coupon-jobs-….json`。用 coupon 生成脚本 `node render.js coupon-jobs-….json` 生成，文件放在本目录 `coupons/`（文件名就是码，如 `AH11-SG-7K3QM.pdf`）。只要 `coupons/` 文件夹存在，预览时每封邮件会附上自己的 coupon，缺哪家就报错；不想附文件、只在正文写码，就不要建这个文件夹。批准后文件被改动会拒绝发送。`coupons/` 不进版本库。
+
+不用 `{{coupon_code}}` 的模板不会生成码，也不会附 coupon。
+
 ## 删除收件联系人与批量新增
 
 收件人每行右侧可点「删除」，也可勾选后在「名单维护」里点「删除已选联系人」，确认后从本地工具移除该机构及邮箱。删除标记跨刷新与重启保留，表格导入的联系人也不会被再次刷新恢复。Google Sheet 原名单、发送与回复历史、停止联系标记均保留。涉及的未发送预览与批准失效；有定时任务须先取消，正在发送的批次须等待结束。
@@ -157,7 +183,7 @@ SMTP 发信未自动保存到公司邮箱的「已发送」文件夹；本地数
 
 本地发送逻辑、审批、防重复、异常状态、回复匹配、持久模板、国家迁移与 MIME 附件使用隔离数据库和模拟 SMTP 测试。用户已完成真实测试发送；本次附件与链接改动未额外发送真实邮件。IMAP 边角情况仍需实际来信验证。`outbox.sqlite3` 包含联系和邮件记录，请保留并备份。
 
-在此目录运行 `python3 -m unittest test_app test_workflow_backend`；界面测试使用 `node --test test_contact_groups.js test_workflow_ui.js`，覆盖快捷名单、活动模板、本轮历史判断、记录详情及计数、停止原因和确认流程，不读取私人名单或发送邮件。
+在此目录运行 `python3 -m unittest test_app test_workflow_backend test_campaign`；界面测试使用 `node --test test_contact_groups.js test_workflow_ui.js`，覆盖快捷名单、活动模板、本轮历史判断、记录详情及计数、停止原因和确认流程，不读取私人名单或发送邮件。
 
 参考：[Onamae 邮箱设置](https://www.onamae.com/server/rs/server-guide/mail/page-setup/)、[Google Apps Script Web 应用](https://developers.google.com/apps-script/guides/web)。
 

@@ -27,7 +27,7 @@ python3 app.py
 ## 测试
 
 ```sh
-python3 -m unittest discover -s lightweight_tool -p test_app.py -q
+python3 -m unittest discover -s lightweight_tool -p 'test_*.py' -q
 ```
 
 测试使用临时数据库、示例联系人和模拟 SMTP，不发送真实邮件，不操作本机业务数据。
