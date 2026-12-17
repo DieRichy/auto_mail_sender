@@ -65,3 +65,7 @@ button.primary-action{padding:12px 24px;font-size:15px;font-weight:600;box-shado
 .tier-badge,.internal-badge{display:inline-block;margin-left:7px;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:700;vertical-align:1px}.tier-badge{background:#e4ecf6;color:#2c4a6e}.internal-badge{background:#ece4f6;color:#5a2c7a}.internal-contact{background:#faf7fd}
 .other-country-toggle{display:flex;align-items:center;gap:8px;margin:8px 0}.other-country-toggle input{width:16px;margin:0}.other-country-toggle[hidden]{display:none}
 .record-card{padding:12px 14px}.record-card .record-subject{margin:4px 0}.record-card .hint{margin:2px 0}
+
+.coupon-preview{margin:8px 0 12px}
+.coupon-image{display:block;width:100%;max-width:720px;border:1px solid #d8cbb8;border-radius:4px}
+.coupon-warning{color:#9a3412;font-weight:600}

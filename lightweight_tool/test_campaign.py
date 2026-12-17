@@ -88,6 +88,34 @@ class CampaignTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'已改变'):
                 app.send_batch(changed['id'],base.FakeSMTP(),pause=0,confirmation=app.check_send(changed['id'])['digest'])
 
+    def test_preview_shows_each_coupon_and_flags_layout_problems(self):
+        codes={item['agency']:item['code'] for item in app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007','SG-012']})['coupons']}
+        one,two=codes['Example Travel Agency'],codes['Example Agency 12']
+        with patch.object(app,'COUPON_DIR',app.ROOT/'coupons'):
+            app.COUPON_DIR.mkdir()
+            for code in (one,two):
+                (app.COUPON_DIR/(code+'.pdf')).write_bytes(b'%PDF '+code.encode())
+            (app.COUPON_DIR/(one+'.jpg')).write_bytes(b'JPEG one')
+            (app.COUPON_DIR/(one+'.check.json')).write_text(json.dumps({'agency':'Example Travel Agency','lines':2,'font_size':18,'shrunk':True,'overflow':False}))
+            (app.COUPON_DIR/(two+'.check.json')).write_text(json.dumps({'agency':'Old Name','lines':1,'font_size':22,'shrunk':False,'overflow':False}))
+            batch=self.trial_batch(('SG-007','SG-012'))
+            previews=batch['coupon_previews']
+            self.assertTrue(previews[one]['image'])
+            self.assertIn('缩小字号',previews[one]['warnings'][0])
+            self.assertFalse(previews[two]['image'])
+            self.assertIn('不一致',previews[two]['warnings'][0])
+            # Preview notes stay out of what gets approved and sent; the email still carries the PDF.
+            self.assertNotIn('coupon_previews',json.loads(app.db().execute('SELECT payload FROM batches WHERE id=?',(batch['id'],)).fetchone()['payload']))
+            sent=self.send(batch)
+            self.assertEqual(sorted(part.get_filename() for msg in sent for part in msg.iter_attachments()),
+                             sorted('Coupon-'+code+'.pdf' for code in (one,two)))
+            self.assertEqual(app.coupon_preview_file(one),(b'JPEG one','image/jpeg'))
+            self.assertEqual(app.coupon_preview_file(two)[1],'application/pdf')
+            self.assertIsNone(app.coupon_preview_file('../app'))
+        self.assertEqual(app.coupon_preview('',  'X')['warnings'],[])
+        long_name=app.coupon_preview(one,'旅行社'*10)
+        self.assertIn('超过两行',long_name['warnings'][0])
+
     def test_generate_coupons_returns_render_jobs(self):
         result=app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007','TEST-20261002-001']})
         self.assertEqual(result['count'],2)
