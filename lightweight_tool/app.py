@@ -943,7 +943,8 @@ def ensure_coupon(c, contact, activity_id):
     return code
 
 def coupon_language(country):
-    return {'台湾':'tw','中国':'cn','日本':'jp'}.get(normalize_country(country),'en')
+    # Coupon versions made by the coupon generator (gen.py): en tw cn jp th vn kr; every other market gets English.
+    return {'台湾':'tw','中国':'cn','日本':'jp','泰国':'th','越南':'vn','韩国':'kr'}.get(normalize_country(country),'en')
 
 def coupon_file(code):
     if not COUPON_RE.fullmatch(code):return None
@@ -964,6 +965,55 @@ def read_coupon_attachment(metadata):
     if hashlib.sha256(content).hexdigest()!=metadata['sha256'] or len(content)!=metadata['size']:
         raise ValueError('coupon 文件 '+metadata['file']+' 已改变，请重新预览并批准')
     return content
+
+# Rough width of an agency name on the coupon stub (22px bold, about 290px per line):
+# a CJK/Thai/Hangul character counts 1, Latin letters and digits about 0.55.
+COUPON_NAME_UNITS_PER_LINE = 13
+
+def coupon_name_units(name):
+    return sum(1 if ord(ch)>0x2E7F else 0.55 for ch in str(name or ''))
+
+def coupon_preview(code, name):
+    """Read-only checks shown next to each coupon in the preview; never used when sending."""
+    info={'code':code,'image':False,'pdf':False,'warnings':[]}
+    if not code or not COUPON_RE.fullmatch(code):
+        return info
+    info['image']=(COUPON_DIR/(code+'.jpg')).is_file()
+    info['pdf']=(COUPON_DIR/(code+'.pdf')).is_file()
+    name=str(name or '')
+    if re.search(r'[\r\n\t]',name):
+        info['warnings'].append('机构名里有换行或制表符，coupon 上会断行')
+    if name!=name.strip() or '  ' in name:
+        info['warnings'].append('机构名首尾或中间有多余空格')
+    check=None
+    try:
+        check=json.loads((COUPON_DIR/(code+'.check.json')).read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        pass
+    if isinstance(check,dict):
+        if str(check.get('agency',''))!=name:
+            info['warnings'].append('coupon 上印的机构名是「'+str(check.get('agency',''))+'」，和名单里的「'+name+'」不一致，请重新生成这张 coupon')
+        if check.get('overflow'):
+            info['warnings'].append('机构名超出 coupon 右栏，请改短名称后重新生成')
+        elif check.get('shrunk'):
+            info['warnings'].append('机构名较长，已自动缩小字号（'+str(check.get('font_size'))+'px，'+str(check.get('lines'))+' 行），请看一眼是否美观')
+        elif int(check.get('lines') or 1)>1:
+            info['warnings'].append('机构名在 coupon 上分 '+str(check.get('lines'))+' 行显示，请看断行位置是否自然')
+    elif coupon_name_units(name)>COUPON_NAME_UNITS_PER_LINE*2:
+        info['warnings'].append('机构名较长，coupon 上可能超过两行，请看图确认')
+    elif coupon_name_units(name)>COUPON_NAME_UNITS_PER_LINE:
+        info['warnings'].append('机构名较长，coupon 上可能分两行，请看断行位置是否自然')
+    return info
+
+def coupon_preview_file(code):
+    """The picture (or PDF) of one coupon for the preview pane."""
+    if not code or not COUPON_RE.fullmatch(code):
+        return None
+    for ext,mime in (('.jpg','image/jpeg'),('.png','image/png'),('.pdf','application/pdf')):
+        path=COUPON_DIR/(code+ext)
+        if path.is_file():
+            return path.read_bytes(),mime
+    return None
 
 def generate_coupons(data):
     """Create codes before preview, plus a job list for the coupon renderer (render.js)."""
@@ -1386,7 +1436,9 @@ def create_batch(data):
     with db() as c:
         c.execute('INSERT INTO batches VALUES(?,?,?,?,?,?)',
                   (ident, json.dumps(payload, ensure_ascii=False), digest(payload), None, 'draft', now()))
-    return {'id': ident, 'digest': digest(payload), **payload}
+    # Preview-only notes about each coupon; kept out of the approved payload and its digest.
+    previews={m['coupon_code']:coupon_preview(m['coupon_code'],m['name']) for m in rendered if m.get('coupon_code')}
+    return {'id': ident, 'digest': digest(payload), **payload, 'coupon_previews': previews}
 
 def approve_batch(ident, expected):
     with LOCK, db() as c:
@@ -2051,7 +2103,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Frame-Options', 'DENY')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -2083,6 +2135,12 @@ class Handler(BaseHTTPRequestHandler):
                                  'contacts':contacts(),'activities':activity_rows()})
         if self.path == '/api/coupons':
             return self.respond({'coupons':coupon_rows()})
+        if urllib.parse.urlsplit(self.path).path == '/api/coupon-file':
+            code=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('code',[''])[0]
+            found=coupon_preview_file(code)
+            if not found:
+                return self.respond({'error':'没有这张 coupon 文件'},404)
+            return self.respond(found[0],content_type=found[1])
         if urllib.parse.urlsplit(self.path).path == '/api/send-progress':
             ident=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('id',[None])[0]
             progress=send_progress(ident)
