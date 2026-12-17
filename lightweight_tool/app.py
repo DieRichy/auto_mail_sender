@@ -60,7 +60,7 @@ COUPON_DIR = ROOT / 'coupons'
 COMPANY_ADDRESS = {'company_address':str(LOCAL_CONFIG.get('company_address') or
                        '〒542-0081 大阪府大阪市中央区南船場3丁目12番14号 クオーツ心斎橋13階 株式会社HIWIN').strip(),
                    'company_address_en':str(LOCAL_CONFIG.get('company_address_en') or
-                       'HIWIN Co., Ltd., 13F Quartz Shinsaibashi, 3-12-14 Minamisenba, Chuo-ku, Osaka 542-0081, Japan').strip()}
+                       'HIWIN Inc., 13F Quartz Shinsaibashi, 3-12-14 Minamisenba, Chuo-ku, Osaka 542-0081, Japan').strip()}
 # Promotional campaigns get a List-Unsubscribe header; one-to-one and other mail stay as before.
 BULK_ACTIVITIES = frozenset({'trial-stay-2026q4'})
 # Per-country UTM links come from docs/tracking-links.md (tests check they match).
@@ -185,6 +185,20 @@ def record_stop(c, address, reason, source_id=''):
     if old and old['reason'] in STICKY_STOP_REASONS and reason not in STICKY_STOP_REASONS:return
     c.execute('INSERT INTO stop_details(email,reason,recorded_at,source_id) VALUES(?,?,?,?) ON CONFLICT(email) DO UPDATE SET reason=excluded.reason,recorded_at=excluded.recorded_at,source_id=excluded.source_id',
               (address,reason,now(),source_id))
+
+def internal_emails(c):
+    return {r[0] for r in c.execute('SELECT email FROM internal_emails')}
+
+def set_internal(data):
+    """Display-only label for our own / colleagues' mailboxes; sending rules are unchanged."""
+    address=str(data.get('email','')).strip().lower()
+    if not EMAIL_RE.fullmatch(address):raise ValueError('邮箱格式错误')
+    with LOCK,db() as c:
+        if data.get('internal'):
+            c.execute('INSERT OR IGNORE INTO internal_emails VALUES(?,?)',(address,now()))
+        else:
+            c.execute('DELETE FROM internal_emails WHERE email=?',(address,))
+    return {'ok':True,'email':address,'internal':bool(data.get('internal'))}
 
 def stop_contact(data):
     address=str(data.get('email','')).strip().lower()
@@ -405,6 +419,7 @@ def initialize():
           CREATE TABLE IF NOT EXISTS coupons(code TEXT PRIMARY KEY,contact_id TEXT NOT NULL,
           activity_id TEXT NOT NULL,name TEXT NOT NULL,email TEXT NOT NULL,country TEXT NOT NULL,
           created_at TEXT NOT NULL,UNIQUE(contact_id,activity_id));
+          CREATE TABLE IF NOT EXISTS internal_emails(email TEXT PRIMARY KEY,created_at TEXT NOT NULL);
         ''')
         existing = {r[1] for r in c.execute('PRAGMA table_info(messages)')}
         for column, definition in [('country', "TEXT NOT NULL DEFAULT '未分类'"),
@@ -566,12 +581,15 @@ def contacts():
                 roster.append(row);known.add(row['id'])
         stopped = stop_details(c)
         deleted = {r[0] for r in c.execute('SELECT id FROM deleted_contacts')}
+        internal = internal_emails(c)
         histories=mailbox_histories([dict(row) for row in c.execute('SELECT recipient,status,sent_at,reply_status,reply_at,activity_id FROM messages ORDER BY rowid DESC')])
     metadata=contact_metadata()
     for row in roster:
         row['country'] = normalize_country(row.get('country'))
         row.update(contact_identity(row,metadata))
         row['history']=histories.get(row['email'].lower()) or empty_history()
+        row['internal']=bool(row['email']) and row['email'].lower() in internal
+        if row['internal']:row['entity_type']='internal'
         row['blocked'] = (not test_recipient(row, roster) and
                           bool(row.get('blocked') or row['email'].lower() in stopped))
         stop=stopped.get(row['email'].lower()) or (SHEET_STOP if row.get('blocked') else {})
@@ -1139,7 +1157,7 @@ def body_sections(body, taiwan=False):
         parts.extend([{'kind':'text','text':content.rstrip()}, {'kind':'divider'},
                       {'kind':'text','text':marker.strip()}])
         for index,line in enumerate(signature.split('\n')):
-            kind='signature-name' if index==0 else 'contact' if line.startswith(('Email:','Email：','LINE:','LINE：','WhatsApp:','HIWIN 公司官網：','HIWIN corporate website:','株式会社 HIWIN 公司官網：','HIWIN Co., Ltd. corporate website:')) else 'text'
+            kind='signature-name' if index==0 else 'contact' if line.startswith(('Email:','Email：','LINE:','LINE：','WhatsApp:','HIWIN 公司官網：','HIWIN corporate website:','株式会社 HIWIN 公司官網：','HIWIN Co., Ltd. corporate website:','HIWIN Inc. corporate website:')) else 'text'
             parts.append({'kind':kind,'text':line.upper() if kind=='signature-name' else line})
     else:
         parts.append({'kind':'text','text':body})
@@ -1175,7 +1193,7 @@ def inline_runs(text, emphasize=False, bold=False, italic=False):
              r'|(?P<em>(?<!\*)\*(?!\*)(?=\S)[^\n*]+?(?<=\S)\*(?!\*))'
              r'|(?P<url>https?://[^\s<>。，；、）\]]+)'
              r'|(?P<email>[A-Za-z0-9.!#$%&\x27*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})'
-             r'|(?P<brand>株式会社[ \t]*HIWIN\b|\bHIWIN[ \t]+Co\.,[ \t]*Ltd\.|\b(?:Apartment[ \t]+Hotel[ \t]+11|HIWIN)\b)')
+             r'|(?P<brand>株式会社[ \t]*HIWIN\b|\bHIWIN[ \t]+Co\.,[ \t]*Ltd\.|\bHIWIN[ \t]+Inc\.|\b(?:Apartment[ \t]+Hotel[ \t]+11|HIWIN)\b)')
     runs=[]
     def literal(value, **extras):
         if value:
@@ -1250,6 +1268,45 @@ def email_html(body, signature=None, taiwan=False):
 def digest(payload):
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
+def render_message(data, r, links, language):
+    """Subject, body and appended links for one recipient; shared by the batch preview and the live preview."""
+    subject = render(data['subject'], r)
+    if '\n' in subject or '\r' in subject:
+        raise ValueError('邮件主题不能包含换行')
+    body=uppercase_signature_name(render(data['body'], r))
+    actual_links=[{'label':render(item['label'],r),'url':render(item['url'],r)} for item in links]
+    if actual_links:
+        heading='Links:' if language.lower().startswith('en') else '相關連結：'
+        body=body.rstrip()+'\n\n'+heading+'\n'+'\n'.join('['+item['label']+']('+item['url']+')' if item['label'] and not re.search(r'[\[\]\n]',item['label']) and not re.search(r'[()<>]',item['url']) else (item['label']+'：' if item['label'] else '')+item['url'] for item in actual_links)
+    return subject,body,actual_links
+
+COUPON_PLACEHOLDER='AH11-XX-XXXXX'
+
+def render_preview(data):
+    """Read-only preview while typing: never creates a batch or a coupon code."""
+    if not str(data.get('subject','')).strip() and not str(data.get('body','')).strip():
+        return {'subject':'','body_sections':[],'contact_name':''}
+    activity=activity_fields(data.get('activity_id') or 'first-contact')
+    roster=contacts()
+    wanted=[str(x) for x in data.get('ids') or []]
+    country=normalize_country(data['country']) if data.get('country') else ''
+    r=next((row for row in roster if row['id'] in wanted),None) or next((row for row in roster if country and row['country']==country),None)
+    if not r:
+        r={'id':'SAMPLE','name':'（示例旅行社）','email':'','country':country or '台湾'}
+    r=dict(r)
+    if r['country']=='测试' and country:
+        r['website_country']=country
+    try:
+        with db() as c:
+            row=c.execute('SELECT code FROM coupons WHERE contact_id=? AND activity_id=?',(r['id'],activity['activity_id'])).fetchone()
+        r['coupon_code']=row['code'] if row else COUPON_PLACEHOLDER
+        r['campaign_link']=campaign_link(activity['activity_id'],r.get('website_country',r['country']))
+        subject,body,_=render_message(data,r,parse_links(data.get('links','')),str(data.get('language','')))
+    except ValueError as exc:
+        return {'error':str(exc),'contact_name':r['name']}
+    return {'subject':subject,'body_sections':body_sections(body,is_taiwan_template(data)),'contact_name':r['name'],
+            'placeholder_coupon':r['coupon_code']==COUPON_PLACEHOLDER}
+
 def create_batch(data):
     template=None
     if data.get('template_id'):
@@ -1306,16 +1363,9 @@ def create_batch(data):
         if not EMAIL_RE.fullmatch(address) or address in seen:
             raise ValueError('邮箱无效或同批邮箱重复')
         seen.add(address)
-        subject = render(data['subject'], r)
-        if '\n' in subject or '\r' in subject:
-            raise ValueError('邮件主题不能包含换行')
+        subject,body,actual_links=render_message(data,r,links,language)
         if test_recipient(r,all_contacts):
             subject+=' [TEST '+datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y%m%d-%H%M%S')+'-'+ident[:6]+']'
-        body=uppercase_signature_name(render(data['body'], r))
-        actual_links=[{'label':render(item['label'],r),'url':render(item['url'],r)} for item in links]
-        if actual_links:
-            heading='Links:' if language.lower().startswith('en') else '相關連結：'
-            body=body.rstrip()+'\n\n'+heading+'\n'+'\n'.join('['+item['label']+']('+item['url']+')' if item['label'] and not re.search(r'[\[\]\n]',item['label']) and not re.search(r'[()<>]',item['url']) else (item['label']+'：' if item['label'] else '')+item['url'] for item in actual_links)
         rendered.append({'contact_id': r['id'], 'name': r['name'], 'recipient': address,
                          **activity,**{key:r.get(key,'') for key in ('company_id','email_role','contact_name','contact_title')},
                          'message_type':'test' if test_recipient(r,all_contacts) else 'formal',
@@ -1621,9 +1671,11 @@ def log_rows():
         tasks={r['batch_id']:r['status'] for r in c.execute('SELECT batch_id,status FROM schedules')}
         active={r[0] for r in c.execute("SELECT id FROM batches WHERE status='sending'")}
         stops=stop_details(c)
+        internal=internal_emails(c)
     metadata=contact_metadata()
     for row in rows:
         row['country']=normalize_country(row['country'])
+        row['internal']=str(row['recipient'] or '').lower() in internal
         row['attachments']=json.loads(row['attachments'])
         row['recipient_timezone']=row['recipient_timezone'] or LOCAL_TIMEZONES.get(row['country'],'')
         row['schedule_status']=tasks.get(row['batch_id'],'')
@@ -1632,6 +1684,7 @@ def log_rows():
         identity=contact_identity(row,metadata)
         for key,value in identity.items():
             if not row.get(key):row[key]=value
+        if row['internal']:row['entity_type']='internal'
         row['activity_name']=row['activity_name'] or LEGACY_ACTIVITY_NAME
         row['confirmed_sent']=bool(row['sent_at'])
         # Reply/manual-stop statuses used to overwrite status; sent_at remains the
@@ -2080,6 +2133,7 @@ POST_ROUTES = {
     '/api/template/delete': (lambda d: delete_template(d), False, False),
     '/api/upload': (lambda d: upload_attachment(d), True, False),
     '/api/preview': (lambda d: create_batch(d), True, True),
+    '/api/render-preview': (lambda d: render_preview(d), False, False),
     '/api/approve': (lambda d: approve_batch(d['id'], d['digest']), True, True),
     '/api/send-check': (lambda d: check_send(d['id'], *([d['scheduled_at']] if 'scheduled_at' in d else [])), True, True),
     '/api/schedule': (lambda d: schedule_batch(d['id'], d.get('scheduled_at'), d.get('confirmation')), True, True),
@@ -2089,6 +2143,7 @@ POST_ROUTES = {
     '/api/sync': (lambda d: sync_sheet(), False, False),
     '/api/inbox': (lambda d: check_inbox(), True, True),
     '/api/stop': (lambda d: stop_contact(d), False, False),
+    '/api/contact/internal': (lambda d: set_internal(d), False, False),
     '/api/coupons/generate': (lambda d: generate_coupons(d), False, False),
 }
 

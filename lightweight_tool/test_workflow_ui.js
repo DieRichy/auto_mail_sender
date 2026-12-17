@@ -245,6 +245,9 @@ test('template picker groups by folder, puts archived last and never recommends 
   {id:'de',activity_id:'first-contact',name:'Western DE',country:'德国',language:'English',subject:'s',body:'b',attachments:[]});`);
  assert.deepEqual(json("state.templates.filter(t=>t.activity_id==='first-contact').map(templateFolder)"),['通用','北美','北美','台湾','已归档','ITF 展后','欧洲']);
  get('activity').value='first-contact';get('activity').onchange();get('contactCountry').value='台湾';get('contactCountry').onchange();
+ const narrowed=get('templateFolders').children.map(box=>box.children[0].children[0].textContent);
+ assert.ok(!narrowed.includes('🇪🇺 欧洲'));assert.ok(!narrowed.includes('🇺🇸🇨🇦 北美')||!text(get('templateFolders')).includes('Western US'));assert.equal(get('otherCountryToggle').hidden,false);
+ get('showOtherCountryTemplates').checked=true;run('renderTemplatePicker()');
  const folders=get('templateFolders').children.map(box=>box.children[0].children[0].textContent);
  assert.equal(folders[0],'台湾');assert.equal(get('templateFolders').children[0].children[0].children[0].children[0].className,'flag-img');assert.equal(folders.at(-1),'🗄️ 已归档');assert.ok(folders.includes('🇺🇸🇨🇦 北美'));assert.ok(folders.includes('🇪🇺 欧洲'));assert.ok(folders.indexOf('🌐 通用')>folders.indexOf('🇪🇺 欧洲'));
  assert.notEqual(run('currentTemplate'),'tw-old');
@@ -287,4 +290,28 @@ test('both select-all buttons replace the selection with the current list',()=>{
  const {get,run,json}=ui();run("selected.add('EMPTY');selected.add('STOP');");
  get('selectVisible').onclick();assert.deepEqual(json('[...selected]'),['NEW','HISTORY','CURRENT','PENDING','UNCERTAIN','STOP']);
  get('selectUnsent').onclick();assert.deepEqual(json('[...selected]'),['NEW','HISTORY']);
+});
+
+test('template picker hides templates bound to other countries until asked, but keeps the current one',()=>{
+ const {get,run,text}=ui();
+ run(`state.templates.push({id:'jp-only',activity_id:'itf-2026',name:'Japan only',country:'日本',language:'日本語',subject:'s',body:'b',attachments:[]});`);
+ get('contactCountry').value='台湾';get('contactCountry').onchange();
+ assert.doesNotMatch(text(get('templateFolders')),/Japan only/);assert.match(text(get('otherCountryCount')),/隐藏了 1 个/);
+ get('showOtherCountryTemplates').checked=true;run('renderTemplatePicker()');assert.match(text(get('templateFolders')),/Japan only/);
+});
+
+test('step bar follows selection, preview and approval',()=>{
+ const {get,run}=ui();
+ assert.equal(run('currentStep()'),1);
+ run("selected.add('NEW');updateSteps();");assert.equal(run('currentStep()'),2);
+ run("batch={id:'b',messages:[]};$('send').disabled=true;");assert.equal(run('currentStep()'),3);
+ run("$('send').disabled=false;");assert.equal(run('currentStep()'),4);
+ run('invalidate()');assert.equal(run('currentStep()'),2);
+});
+
+test('需要我处理 shows replies, errors and unmatched replies only',()=>{
+ const {run}=ui();
+ run("state.messages.push({id:'r',name:'R',recipient:'r@example.com',sender:'sender@example.com',country:'台湾',activity_id:'itf-2026',subject:'s',body:'b',status:'已回复',reply_status:'已回复',confirmed_sent:true,sent_at:'2026-10-12T02:00:00Z',attachments:[],sheet_synced:true,can_delete:true});");
+ const ids=JSON.parse(run("JSON.stringify(filteredRecords('todo').map(m=>m.id))"));
+ assert.ok(ids.includes('r'));assert.ok(ids.includes('uncertain'));assert.ok(!ids.includes('current'));
 });

@@ -1408,6 +1408,7 @@ class WorkflowTests(unittest.TestCase):
         full_names=app.email_html('株式会社 HIWIN 營運 Apartment Hotel 11.\nHIWIN Co., Ltd. operates Apartment Hotel 11.')
         self.assertIn('<strong>株式会社 HIWIN</strong>',full_names)
         self.assertIn('<strong>HIWIN Co., Ltd.</strong>',full_names)
+        self.assertIn('<strong>HIWIN Inc.</strong>',app.email_html('HIWIN Inc. operates Apartment Hotel 11.'))
 
     def test_markdown_formats_preview_and_sent_html_with_clean_plain_text(self):
         source='Dear {{agency_name}} Team,\n\n## 大阪住宿合作\n\n**重点房型**与*旅行需求*，***欢迎联系***。\n\nBest regards,\n{{sender_name}}'
