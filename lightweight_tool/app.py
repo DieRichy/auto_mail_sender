@@ -943,7 +943,8 @@ def ensure_coupon(c, contact, activity_id):
     return code
 
 def coupon_language(country):
-    return {'台湾':'tw','中国':'cn','日本':'jp'}.get(normalize_country(country),'en')
+    # Coupon versions made by the coupon generator (gen.py): en tw cn jp th vn kr; every other market gets English.
+    return {'台湾':'tw','中国':'cn','日本':'jp','泰国':'th','越南':'vn','韩国':'kr'}.get(normalize_country(country),'en')
 
 def coupon_file(code):
     if not COUPON_RE.fullmatch(code):return None

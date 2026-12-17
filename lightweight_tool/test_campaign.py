@@ -123,6 +123,11 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual((job['lang'],job['agency']),('en','Example Travel Agency'))
         self.assertTrue(job['out'].endswith(job['code']))
 
+    def test_coupon_language_follows_recipient_country(self):
+        expected={'台湾':'tw','日本':'jp','泰国':'th','越南':'vn','韩国':'kr','中国':'cn','新加坡':'en','马来西亚':'en',
+                  '美国':'en','澳大利亚':'en','菲律宾':'en','印度':'en','阿联酋':'en','加拿大':'en','测试':'en'}
+        self.assertEqual({country:app.coupon_language(country) for country in expected},expected)
+
     def test_unsubscribe_reply_stops_the_mailbox(self):
         sent,=self.send(self.trial_batch())
         message=self.reply(sent,sender='partner7@example.com')
