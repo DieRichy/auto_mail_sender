@@ -150,6 +150,32 @@ fs.writeFileSync(j.out+'.check.json',JSON.stringify({agency:j.agency,lang:j.lang
             self.assertTrue(all(info['image'] for info in batch['coupon_previews'].values()))
         import shutil;shutil.rmtree(generator)
 
+    def test_preview_first_makes_the_missing_coupons(self):
+        generator=app.ROOT.parent/(app.ROOT.name+'-coupon_source')
+        (generator/'build').mkdir(parents=True)
+        (generator/'render.js').write_text("""const fs=require('fs');const jobs=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+for(const j of jobs){fs.writeFileSync(j.out+'.pdf','%PDF '+j.code);fs.writeFileSync(j.out+'.jpg','JPEG');
+fs.writeFileSync(j.out+'.check.json',JSON.stringify({agency:j.agency,lang:j.lang,lines:1,font_size:22,shrunk:false,overflow:false}));}""")
+        try:
+            with patch.object(app,'COUPON_DIR',app.ROOT/'coupons'),patch.dict(app.LOCAL_CONFIG,{'coupon_generator_dir':str(generator)}):
+                if not app.node_binary():
+                    self.skipTest('node not installed')
+                app.COUPON_DIR.mkdir(exist_ok=True)
+                # 「生成预览」 clicked before 「生成专属 coupon 码」: the preview makes the coupons itself.
+                batch=self.trial_batch(('SG-007','SG-012'))
+                self.assertTrue(all(m['personal_attachments'] for m in batch['messages']))
+                self.assertTrue(all(info['image'] for info in batch['coupon_previews'].values()))
+        finally:
+            import shutil;shutil.rmtree(generator)
+
+    def test_generator_error_is_shown_when_a_coupon_is_still_missing(self):
+        with patch.object(app,'COUPON_DIR',app.ROOT/'coupons'),\
+             patch.object(app,'coupon_renderer',return_value=Path('render.js')),\
+             patch.object(app,'render_coupon_files',return_value={'error':'coupon 生成器出错：boom'}):
+            app.COUPON_DIR.mkdir(exist_ok=True)
+            with self.assertRaisesRegex(ValueError,'boom.*缺少'):
+                self.trial_batch(('SG-007',))
+
     def test_without_generator_the_button_only_returns_the_job_list(self):
         with patch.object(app,'coupon_renderer',return_value=None):
             result=app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007']})

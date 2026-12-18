@@ -1451,6 +1451,16 @@ def create_batch(data):
     personalised=' '.join(str(data.get(key,'')) for key in ('subject','body','links'))
     needs_coupon='{{coupon_code}}' in personalised
     shared_size=sum(file['size'] for file in attached)
+    render_error=''
+    script=coupon_renderer() if needs_coupon else None
+    if script:
+        # Preview also makes any coupon that is still missing, so the two buttons can be clicked in either order.
+        jobs=[]
+        with LOCK,db() as c:
+            for r in roster:
+                code=ensure_coupon(c,r,activity['activity_id'])
+                jobs.append({'lang':coupon_language(r['country']),'code':code,'agency':r['name'],'out':str(COUPON_DIR/code)})
+        render_error=render_coupon_files(script,jobs)['error']
     for r in roster:
         if r['country']=='测试' and template_country:
             r={**r,'website_country':template_country}
@@ -1462,7 +1472,7 @@ def create_batch(data):
             if COUPON_DIR.is_dir():
                 coupon=coupon_attachment(code)
                 if not coupon:
-                    raise ValueError('coupons 文件夹里缺少「'+r['name']+'」的 coupon 文件 '+code+'.pdf；请先生成，或移走 coupons 文件夹只在正文写码。')
+                    raise ValueError((render_error+'；' if render_error else '')+'coupons 文件夹里缺少「'+r['name']+'」的 coupon 文件 '+code+'.pdf；请先生成，或移走 coupons 文件夹只在正文写码。')
                 if shared_size+coupon['size']>MAX_ATTACHMENT_BYTES:
                     raise ValueError('加上 coupon 文件后附件超过 10 MB，请压缩附件')
                 personal=[coupon]
