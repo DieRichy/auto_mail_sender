@@ -2,7 +2,7 @@
 """Local, approval-first SMTP outbox. Standard library only."""
 import argparse, base64, hashlib, hmac, imaplib, json, os, re, secrets
 import smtplib, sqlite3, ssl, threading, time, urllib.request, urllib.parse
-import html, mimetypes, subprocess
+import html, mimetypes, shutil, subprocess
 from datetime import datetime, timedelta
 from email import policy
 from email.message import EmailMessage
@@ -1032,8 +1032,66 @@ def generate_coupons(data):
             rows.append({'code':code,'agency':contact['name'],'email':contact.get('email',''),
                          'country':contact['country'],'lang':coupon_language(contact['country'])})
     jobs=[{'lang':row['lang'],'code':row['code'],'agency':row['agency'],'out':str(COUPON_DIR/row['code'])} for row in rows]
-    return {'ok':True,'activity_id':activity['activity_id'],'count':len(rows),'coupons':rows,'jobs':jobs,
+    result={'ok':True,'activity_id':activity['activity_id'],'count':len(rows),'coupons':rows,'jobs':jobs,
             'coupon_dir':str(COUPON_DIR),'existing_files':sum(bool(coupon_file(row['code'])) for row in rows)}
+    script=coupon_renderer()
+    if script:
+        result['rendered']=render_coupon_files(script,jobs)
+    return result
+
+def coupon_renderer():
+    """render.js of the coupon generator: local_config coupon_generator_dir, else a coupon_source* folder next to the tool."""
+    configured=str(LOCAL_CONFIG.get('coupon_generator_dir') or '').strip()
+    places=[Path(configured).expanduser()] if configured else sorted(ROOT.parent.glob('coupon_source*'))
+    for place in places:
+        for script in (place/'render.js',*sorted(place.glob('*/render.js'))):
+            if script.is_file() and (script.parent/'build').is_dir():
+                return script
+    return None
+
+def node_binary():
+    return shutil.which('node') or next((path for path in ('/opt/homebrew/bin/node','/usr/local/bin/node') if os.path.exists(path)),None)
+
+def render_coupon_files(script,jobs):
+    """Run the coupon generator for coupons that have no file yet or whose agency name changed."""
+    todo=[]
+    for job in jobs:
+        check=None
+        try:
+            check=json.loads((COUPON_DIR/(job['code']+'.check.json')).read_text(encoding='utf-8'))
+        except (OSError,ValueError):
+            pass
+        current=(COUPON_DIR/(job['code']+'.pdf')).is_file() and isinstance(check,dict) and check.get('agency')==job['agency'] and check.get('lang',job['lang'])==job['lang']
+        if not current:
+            todo.append(job)
+    report={'generated':0,'skipped':len(jobs)-len(todo),'warnings':[],'error':''}
+    if not todo:
+        return report
+    node=node_binary()
+    if not node:
+        report['error']='这台电脑找不到 node，无法自动生成 coupon 文件'
+        return report
+    COUPON_DIR.mkdir(exist_ok=True)
+    jobs_file=COUPON_DIR/'.jobs.json'
+    jobs_file.write_text(json.dumps(todo,ensure_ascii=False),encoding='utf-8')
+    try:
+        done=subprocess.run([node,str(script),str(jobs_file)],cwd=str(script.parent),capture_output=True,text=True,
+                            timeout=60+3*len(todo))
+    except subprocess.TimeoutExpired:
+        report['error']='coupon 生成超时，请减少一次勾选的数量后重试'
+        return report
+    finally:
+        jobs_file.unlink(missing_ok=True)
+    for job in todo:
+        if (COUPON_DIR/(job['code']+'.pdf')).is_file():
+            report['generated']+=1
+        info=coupon_preview(job['code'],job['agency'])
+        if info['warnings']:
+            report['warnings'].append({'code':job['code'],'agency':job['agency'],'warnings':info['warnings']})
+    if done.returncode!=0 or report['generated']<len(todo):
+        lines=[line.strip() for line in (done.stderr or done.stdout or '').splitlines() if line.strip()]
+        report['error']='coupon 生成器出错：'+next((line for line in lines if 'Error' in line),lines[-1] if lines else '未知错误')[:300]
+    return report
 
 def coupon_rows():
     with db() as c:
