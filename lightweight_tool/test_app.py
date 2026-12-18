@@ -15,8 +15,10 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.old=app.DB_PATH
-        self.old_root=app.ROOT;self.old_whatsapp=app.DEFAULT_WHATSAPP
+        self.old_root=app.ROOT;self.old_whatsapp=app.DEFAULT_WHATSAPP;self.old_coupons=app.COUPON_DIR
         app.ROOT=Path(self.temp.name)
+        # Keep the real coupons/ folder on this computer out of the tests.
+        app.COUPON_DIR=app.ROOT/'coupons'
         for file in ('index.html','default_templates.json','contacts.example.json'):
             shutil.copy(self.old_root/file,app.ROOT/file)
         (app.ROOT/'sender_contacts.json').write_text(json.dumps({app.ADDRESS:{'line_url':'https://line.me/ti/p/demo-one','line_qr':'employee-one-line.png'},'second.employee@andclan.co.jp':{'line_url':'https://line.me/ti/p/demo-two','line_qr':'employee-two-line.png'}}))
@@ -29,7 +31,7 @@ class WorkflowTests(unittest.TestCase):
         app.SETTINGS.update(sender=app.ADDRESS,password='',bridge_url='',bridge_secret='',sheet_saved=False,sheet_store_error='')
         app.initialize()
     def tearDown(self):
-        app.DB_PATH=self.old;app.ROOT=self.old_root;app.DEFAULT_WHATSAPP=self.old_whatsapp;self.temp.cleanup()
+        app.DB_PATH=self.old;app.ROOT=self.old_root;app.DEFAULT_WHATSAPP=self.old_whatsapp;app.COUPON_DIR=self.old_coupons;self.temp.cleanup()
     def preview(self):
         return app.create_batch({'ids':['TEST-20261002-001'], 'subject':'Test {{agency_name}} {{test_id}}', 'body':'Hello {{agency_name}}'})
     def test_contact_name_placeholder_falls_back_to_agency(self):

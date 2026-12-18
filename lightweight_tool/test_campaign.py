@@ -113,7 +113,7 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual(app.coupon_preview_file(two)[1],'application/pdf')
             self.assertIsNone(app.coupon_preview_file('../app'))
         self.assertEqual(app.coupon_preview('',  'X')['warnings'],[])
-        long_name=app.coupon_preview(one,'旅行社'*10)
+        long_name=app.coupon_preview('AH11-SG-ZZZZZ','旅行社'*10)
         self.assertIn('超过两行',long_name['warnings'][0])
 
     def test_generate_coupons_returns_render_jobs(self):
