@@ -75,7 +75,7 @@ ITF 参展商联系人并入同一「邮件跟踪」后，在「快捷名单」�
 
 只有这个推广活动的邮件会带 `List-Unsubscribe` 邮件头（收件人可以一键回信退订）；单封、首次合作、ITF 等其他邮件不加。对方回信主题写 unsubscribe，或只回一句「退订／unsubscribe／配信停止」之类，检查回复时会标为「退订」并停止联系这个邮箱；引用我们原邮件里的退订说明不算。
 
-coupon 文件（每家一份）：勾选旅行社后点「生成专属 coupon 码」，会下载 `coupon-jobs-….json`。用 coupon 生成脚本 `node render.js coupon-jobs-….json` 生成，文件放在本目录 `coupons/`（文件名就是码，如 `AH11-SG-7K3QM.pdf`）。只要 `coupons/` 文件夹存在，预览时每封邮件会附上自己的 coupon，缺哪家就报错；不想附文件、只在正文写码，就不要建这个文件夹。批准后文件被改动会拒绝发送。`coupons/` 不进版本库。
+coupon 文件（每家一份）：勾选旅行社后点「生成专属 coupon 码」。工具旁边有 coupon 生成器（`coupon_source*` 文件夹，或 `local_config.json` 里 `coupon_generator_dir` 指定的文件夹，里面有 `render.js` 和 `build/`）时，会直接调用它生成，文件放在本目录 `coupons/`（文件名就是码，如 `AH11-SG-7K3QM.pdf`）；已生成且机构名没变的不重做；名字过长、分行的会提示。找不到生成器或生成失败时，改为下载 `coupon-jobs-….json`，可用 `node render.js coupon-jobs-….json` 手动生成。生成后点「生成预览」，每封邮件下面会显示这家的 coupon。只要 `coupons/` 文件夹存在，预览时每封邮件会附上自己的 coupon，缺哪家就报错；不想附文件、只在正文写码，就不要建这个文件夹。批准后文件被改动会拒绝发送。`coupons/` 不进版本库。
 
 不用 `{{coupon_code}}` 的模板不会生成码，也不会附 coupon。
 

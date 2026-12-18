@@ -123,6 +123,39 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual((job['lang'],job['agency']),('en','Example Travel Agency'))
         self.assertTrue(job['out'].endswith(job['code']))
 
+    def test_generate_button_runs_the_coupon_generator_when_present(self):
+        generator=app.ROOT.parent/(app.ROOT.name+'-coupon_source')
+        (generator/'build').mkdir(parents=True)
+        # Stand-in for render.js: writes the PDF, picture and layout check for every job it is given.
+        (generator/'render.js').write_text("""const fs=require('fs');const jobs=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+fs.appendFileSync(__dirname+'/runs.log',jobs.length+'\\n');
+for(const j of jobs){fs.writeFileSync(j.out+'.pdf','%PDF '+j.code);fs.writeFileSync(j.out+'.jpg','JPEG');
+fs.writeFileSync(j.out+'.check.json',JSON.stringify({agency:j.agency,lang:j.lang,lines:j.agency.length>20?2:1,font_size:22,shrunk:false,overflow:false}));}""")
+        with patch.object(app,'COUPON_DIR',app.ROOT/'coupons'),patch.dict(app.LOCAL_CONFIG,{'coupon_generator_dir':str(generator)}):
+            if not app.node_binary():
+                self.skipTest('node not installed')
+            result=app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007','SG-012']})
+            self.assertEqual((result['rendered']['generated'],result['rendered']['skipped'],result['rendered']['error']),(2,0,''))
+            for item in result['coupons']:
+                self.assertTrue((app.COUPON_DIR/(item['code']+'.pdf')).is_file())
+            self.assertFalse((app.COUPON_DIR/'.jobs.json').exists())
+            self.assertEqual([w['agency'] for w in result['rendered']['warnings']],['Example Travel Agency'])
+            # Second click: files are current, nothing is rendered again.
+            again=app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007','SG-012']})
+            self.assertEqual((again['rendered']['generated'],again['rendered']['skipped']),(0,2))
+            self.assertEqual((generator/'runs.log').read_text().split(),['2'])
+            # The preview then attaches and shows each agency's own coupon.
+            batch=self.trial_batch(('SG-007','SG-012'))
+            self.assertTrue(all(m['personal_attachments'] for m in batch['messages']))
+            self.assertTrue(all(info['image'] for info in batch['coupon_previews'].values()))
+        import shutil;shutil.rmtree(generator)
+
+    def test_without_generator_the_button_only_returns_the_job_list(self):
+        with patch.object(app,'coupon_renderer',return_value=None):
+            result=app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007']})
+        self.assertNotIn('rendered',result)
+        self.assertEqual(len(result['jobs']),1)
+
     def test_coupon_language_follows_recipient_country(self):
         expected={'台湾':'tw','日本':'jp','泰国':'th','越南':'vn','韩国':'kr','中国':'cn','新加坡':'en','马来西亚':'en',
                   '美国':'en','澳大利亚':'en','菲律宾':'en','印度':'en','阿联酋':'en','加拿大':'en','测试':'en'}
