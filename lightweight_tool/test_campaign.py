@@ -182,6 +182,32 @@ fs.writeFileSync(j.out+'.check.json',JSON.stringify({agency:j.agency,lang:j.lang
         self.assertNotIn('rendered',result)
         self.assertEqual(len(result['jobs']),1)
 
+    def test_greeting_name_drops_chinese_notes_only_for_trial_outside_chinese_markets(self):
+        name=app.greeting_name
+        self.assertEqual(name('HX Expeditions（郵輪探險）','美国',TRIAL),'HX Expeditions')
+        self.assertEqual(name('H.I.S. Travel (India)（HIS 印度）','印度',TRIAL),'H.I.S. Travel (India)')
+        self.assertEqual(name('Kinnichi (近日商事) Travel','菲律宾',TRIAL),'Kinnichi Travel')
+        self.assertEqual(name('【只做FIT】 Sunny Tours','澳大利亚',TRIAL),'Sunny Tours')
+        self.assertEqual(name('하나투어 (Hana Tour)','韩国',TRIAL),'하나투어 (Hana Tour)')
+        # Nothing left but the note, or a Chinese-reading market, or another activity: the name stays as it is.
+        self.assertEqual(name('【只做FIT模版】','美国',TRIAL),'【只做FIT模版】')
+        self.assertEqual(name('雄獅旅遊（台北）','台湾',TRIAL),'雄獅旅遊（台北）')
+        self.assertEqual(name('JTB（日本）','日本',TRIAL),'JTB（日本）')
+        self.assertEqual(name('HX Expeditions（郵輪探險）','美国','first-contact'),'HX Expeditions（郵輪探險）')
+
+    def test_trial_mail_and_coupon_use_the_clean_name_but_other_mail_does_not(self):
+        rows=[dict(row) for row in app.contacts()]
+        for row in rows:
+            if row['id']=='SG-007':row['name']='Example Travel Agency（新加坡 FIT）'
+        with patch.object(app,'contacts',return_value=rows):
+            coupon,=app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007']})['coupons']
+            self.assertEqual(coupon['agency'],'Example Travel Agency')
+            message,=self.trial_batch()['messages']
+            self.assertEqual(message['subject'],'Free trial stay for Example Travel Agency')
+            self.assertEqual(message['name'],'Example Travel Agency')
+            other,=app.create_batch({'ids':['SG-007'],'subject':'Hi {{agency_name}}','body':'Hello'})['messages']
+            self.assertEqual(other['subject'],'Hi Example Travel Agency（新加坡 FIT）')
+
     def test_coupon_language_follows_recipient_country(self):
         expected={'台湾':'tw','日本':'jp','泰国':'th','越南':'vn','韩国':'kr','中国':'cn','新加坡':'en','马来西亚':'en',
                   '美国':'en','澳大利亚':'en','菲律宾':'en','印度':'en','阿联酋':'en','加拿大':'en','测试':'en'}
