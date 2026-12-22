@@ -208,6 +208,26 @@ fs.writeFileSync(j.out+'.check.json',JSON.stringify({agency:j.agency,lang:j.lang
             other,=app.create_batch({'ids':['SG-007'],'subject':'Hi {{agency_name}}','body':'Hello'})['messages']
             self.assertEqual(other['subject'],'Hi Example Travel Agency（新加坡 FIT）')
 
+    def test_test_mailbox_in_a_country_batch_gets_that_countrys_test_coupon(self):
+        tester=app.add_contact({'country':'测试','name':'Outlook test','email':'tester@example.com'})
+        def batch(country):
+            with patch.object(app,'coupon_renderer',return_value=None):
+                return app.create_batch({'ids':[tester['id']],'subject':'Free trial stay for {{agency_name}}','body':BODY,
+                                         'activity_id':TRIAL,'country':country})['messages'][0]
+        thai,again,uae=batch('泰国'),batch('泰国'),batch('阿联酋')
+        self.assertEqual(thai['message_type'],'test')
+        self.assertIn('th_agencytrial_2026q4',thai['body'])
+        self.assertRegex(thai['coupon_code'],r'^AH11-TEST-[A-Z2-9]{5}$')
+        self.assertEqual(again['coupon_code'],thai['coupon_code'])
+        self.assertNotEqual(uae['coupon_code'],thai['coupon_code'])
+        formal=self.trial_batch()['messages'][0]['coupon_code']
+        self.assertNotIn(formal,(thai['coupon_code'],uae['coupon_code']))
+        jobs=[]
+        with patch.object(app,'coupon_renderer',return_value='render.js'),\
+             patch.object(app,'render_coupon_files',side_effect=lambda script,j:jobs.extend(j) or {'error':''}):
+            app.create_batch({'ids':[tester['id']],'subject':'x','body':BODY,'activity_id':TRIAL,'country':'韩国'})
+        self.assertEqual([job['lang'] for job in jobs],['kr'])
+
     def test_coupon_language_follows_recipient_country(self):
         expected={'台湾':'tw','日本':'jp','泰国':'th','越南':'vn','韩国':'kr','中国':'cn','新加坡':'en','马来西亚':'en',
                   '美国':'en','澳大利亚':'en','菲律宾':'en','印度':'en','阿联酋':'en','加拿大':'en','测试':'en'}

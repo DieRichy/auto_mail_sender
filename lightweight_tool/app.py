@@ -962,6 +962,14 @@ def ensure_coupon(c, contact, activity_id):
               (code,contact['id'],activity_id,contact['name'],contact.get('email',''),normalize_country(contact.get('country')),now()))
     return code
 
+def coupon_holder(contact):
+    """The record a coupon code belongs to. A test mailbox gets one test code per country it previews,
+    so each country's test mail shows that country's coupon and test codes never mix with real ones."""
+    market=contact.get('website_country')
+    if normalize_country(contact.get('country'))=='测试' and market:
+        return {**contact,'id':contact['id']+'#'+normalize_country(market)}
+    return contact
+
 def coupon_language(country):
     # Coupon versions made by the coupon generator (gen.py): en tw cn jp th vn kr; every other market gets English.
     return {'台湾':'tw','中国':'cn','日本':'jp','泰国':'th','越南':'vn','韩国':'kr'}.get(normalize_country(country),'en')
@@ -1426,7 +1434,7 @@ def render_preview(data):
         r['website_country']=country
     try:
         with db() as c:
-            row=c.execute('SELECT code FROM coupons WHERE contact_id=? AND activity_id=?',(r['id'],activity['activity_id'])).fetchone()
+            row=c.execute('SELECT code FROM coupons WHERE contact_id=? AND activity_id=?',(coupon_holder(r)['id'],activity['activity_id'])).fetchone()
         r['coupon_code']=row['code'] if row else COUPON_PLACEHOLDER
         r['campaign_link']=campaign_link(activity['activity_id'],r.get('website_country',r['country']))
         subject,body,_=render_message(data,r,parse_links(data.get('links','')),str(data.get('language','')))
@@ -1474,21 +1482,22 @@ def create_batch(data):
     shared_size=sum(file['size'] for file in attached)
     render_error=''
     script=coupon_renderer() if needs_coupon else None
+    if template_country:
+        # A test mailbox in a country batch sees that country's mail: link, coupon language and its own test code.
+        roster=[{**r,'website_country':template_country} if r['country']=='测试' else r for r in roster]
     if script:
         # Preview also makes any coupon that is still missing, so the two buttons can be clicked in either order.
         jobs=[]
         with LOCK,db() as c:
             for r in roster:
-                code=ensure_coupon(c,r,activity['activity_id'])
-                jobs.append({'lang':coupon_language(r['country']),'code':code,'agency':r['name'],'out':str(COUPON_DIR/code)})
+                code=ensure_coupon(c,coupon_holder(r),activity['activity_id'])
+                jobs.append({'lang':coupon_language(r.get('website_country',r['country'])),'code':code,'agency':r['name'],'out':str(COUPON_DIR/code)})
         render_error=render_coupon_files(script,jobs)['error']
     for r in roster:
-        if r['country']=='测试' and template_country:
-            r={**r,'website_country':template_country}
         code,personal='',[]
         if needs_coupon:
             with db() as c:
-                code=ensure_coupon(c,r,activity['activity_id'])
+                code=ensure_coupon(c,coupon_holder(r),activity['activity_id'])
             # With a coupons/ folder present, every recipient must have their own coupon file.
             if COUPON_DIR.is_dir():
                 coupon=coupon_attachment(code)
