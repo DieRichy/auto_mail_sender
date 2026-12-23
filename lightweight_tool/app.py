@@ -1989,8 +1989,9 @@ def incoming_references(msg):
             fields.append('Message-ID')
         for field in fields:
             refs.update(re.findall(r'<[^<>\s]+>',str(part.get(field,''))))
-        # Some delivery servers put the original headers in the explanatory text.
-        if delivery and part.get_content_type() == 'text/plain':
+        # Some delivery servers put the original headers in the explanatory text,
+        # and Postfix (e.g. our onamae gateway) attaches them as text/rfc822-headers.
+        if delivery and part.get_content_type() in ('text/plain','text/rfc822-headers'):
             try:text=part.get_content()
             except (LookupError,UnicodeError,ValueError):continue
             if isinstance(text,str):

@@ -488,6 +488,21 @@ class WorkflowTests(unittest.TestCase):
         raw=('MIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=delivery-status; boundary="dsn"\r\nReferences: '+sent['Message-ID']+'\r\n\r\n--dsn\r\nContent-Type: text/plain\r\n\r\nDelivery failed\r\n--dsn\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; example.com\r\n\r\nFinal-Recipient: rfc822; workflow-test@example.com\r\nAction: failed\r\nStatus: 5.1.1\r\n\r\n--dsn--\r\n').encode()
         app.record_incoming(raw);self.assertEqual(app.log_rows()[0]['status'],'退信')
 
+    def test_postfix_bounce_with_original_headers_attachment_is_matched(self):
+        # Postfix gateway bounce: no References, original headers only in text/rfc822-headers.
+        sent=self.sent()
+        raw=('From: MAILER-DAEMON@mailgw.example.net (Mail Delivery System)\r\nSubject: Undelivered Mail Returned to Sender\r\n'
+             'Message-ID: <bounce-1@mailgw.example.net>\r\nMIME-Version: 1.0\r\n'
+             'Content-Type: multipart/report; report-type=delivery-status; boundary="b"\r\n\r\n'
+             '--b\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nI\'m sorry to have to inform you that your message could not be delivered.\r\n'
+             '--b\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mailgw.example.net\r\n\r\n'
+             'Final-Recipient: rfc822; workflow-test@example.com\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 No such user\r\n'
+             '--b\r\nContent-Type: text/rfc822-headers\r\n\r\nFrom: sender@example.com\r\nTo: workflow-test@example.com\r\n'
+             'Message-ID: '+sent['Message-ID']+'\r\nSubject: test\r\n--b--\r\n').encode()
+        self.assertEqual(app.record_incoming(raw),1)
+        row=next(row for row in app.log_rows() if row['id']==sent['Message-ID'])
+        self.assertEqual(row['status'],'退信')
+
     def test_delivery_failure_categories_only_stop_invalid_addresses(self):
         for code,word,stop in [('5.1.1','不存在',True),('4.2.2','邮箱满',False),('5.2.2','邮箱满',False),('5.5.0','服务器',False)]:
             with self.subTest(code=code):
