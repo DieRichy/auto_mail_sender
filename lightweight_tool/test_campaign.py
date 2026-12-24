@@ -113,7 +113,7 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual(app.coupon_preview_file(two)[1],'application/pdf')
             self.assertIsNone(app.coupon_preview_file('../app'))
         self.assertEqual(app.coupon_preview('',  'X')['warnings'],[])
-        long_name=app.coupon_preview(one,'旅行社'*10)
+        long_name=app.coupon_preview('AH11-SG-ZZZZZ','旅行社'*10)
         self.assertIn('超过两行',long_name['warnings'][0])
 
     def test_generate_coupons_returns_render_jobs(self):
@@ -150,11 +150,83 @@ fs.writeFileSync(j.out+'.check.json',JSON.stringify({agency:j.agency,lang:j.lang
             self.assertTrue(all(info['image'] for info in batch['coupon_previews'].values()))
         import shutil;shutil.rmtree(generator)
 
+    def test_preview_first_makes_the_missing_coupons(self):
+        generator=app.ROOT.parent/(app.ROOT.name+'-coupon_source')
+        (generator/'build').mkdir(parents=True)
+        (generator/'render.js').write_text("""const fs=require('fs');const jobs=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+for(const j of jobs){fs.writeFileSync(j.out+'.pdf','%PDF '+j.code);fs.writeFileSync(j.out+'.jpg','JPEG');
+fs.writeFileSync(j.out+'.check.json',JSON.stringify({agency:j.agency,lang:j.lang,lines:1,font_size:22,shrunk:false,overflow:false}));}""")
+        try:
+            with patch.object(app,'COUPON_DIR',app.ROOT/'coupons'),patch.dict(app.LOCAL_CONFIG,{'coupon_generator_dir':str(generator)}):
+                if not app.node_binary():
+                    self.skipTest('node not installed')
+                app.COUPON_DIR.mkdir(exist_ok=True)
+                # 「生成预览」 clicked before 「生成专属 coupon 码」: the preview makes the coupons itself.
+                batch=self.trial_batch(('SG-007','SG-012'))
+                self.assertTrue(all(m['personal_attachments'] for m in batch['messages']))
+                self.assertTrue(all(info['image'] for info in batch['coupon_previews'].values()))
+        finally:
+            import shutil;shutil.rmtree(generator)
+
+    def test_generator_error_is_shown_when_a_coupon_is_still_missing(self):
+        with patch.object(app,'COUPON_DIR',app.ROOT/'coupons'),\
+             patch.object(app,'coupon_renderer',return_value=Path('render.js')),\
+             patch.object(app,'render_coupon_files',return_value={'error':'coupon 生成器出错：boom'}):
+            app.COUPON_DIR.mkdir(exist_ok=True)
+            with self.assertRaisesRegex(ValueError,'boom.*缺少'):
+                self.trial_batch(('SG-007',))
+
     def test_without_generator_the_button_only_returns_the_job_list(self):
         with patch.object(app,'coupon_renderer',return_value=None):
             result=app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007']})
         self.assertNotIn('rendered',result)
         self.assertEqual(len(result['jobs']),1)
+
+    def test_greeting_name_drops_chinese_notes_only_for_trial_outside_chinese_markets(self):
+        name=app.greeting_name
+        self.assertEqual(name('HX Expeditions（郵輪探險）','美国',TRIAL),'HX Expeditions')
+        self.assertEqual(name('H.I.S. Travel (India)（HIS 印度）','印度',TRIAL),'H.I.S. Travel (India)')
+        self.assertEqual(name('Kinnichi (近日商事) Travel','菲律宾',TRIAL),'Kinnichi Travel')
+        self.assertEqual(name('【只做FIT】 Sunny Tours','澳大利亚',TRIAL),'Sunny Tours')
+        self.assertEqual(name('하나투어 (Hana Tour)','韩国',TRIAL),'하나투어 (Hana Tour)')
+        # Nothing left but the note, or a Chinese-reading market, or another activity: the name stays as it is.
+        self.assertEqual(name('【只做FIT模版】','美国',TRIAL),'【只做FIT模版】')
+        self.assertEqual(name('雄獅旅遊（台北）','台湾',TRIAL),'雄獅旅遊（台北）')
+        self.assertEqual(name('JTB（日本）','日本',TRIAL),'JTB（日本）')
+        self.assertEqual(name('HX Expeditions（郵輪探險）','美国','first-contact'),'HX Expeditions（郵輪探險）')
+
+    def test_trial_mail_and_coupon_use_the_clean_name_but_other_mail_does_not(self):
+        rows=[dict(row) for row in app.contacts()]
+        for row in rows:
+            if row['id']=='SG-007':row['name']='Example Travel Agency（新加坡 FIT）'
+        with patch.object(app,'contacts',return_value=rows):
+            coupon,=app.generate_coupons({'activity_id':TRIAL,'ids':['SG-007']})['coupons']
+            self.assertEqual(coupon['agency'],'Example Travel Agency')
+            message,=self.trial_batch()['messages']
+            self.assertEqual(message['subject'],'Free trial stay for Example Travel Agency')
+            self.assertEqual(message['name'],'Example Travel Agency')
+            other,=app.create_batch({'ids':['SG-007'],'subject':'Hi {{agency_name}}','body':'Hello'})['messages']
+            self.assertEqual(other['subject'],'Hi Example Travel Agency（新加坡 FIT）')
+
+    def test_test_mailbox_in_a_country_batch_gets_that_countrys_test_coupon(self):
+        tester=app.add_contact({'country':'测试','name':'Outlook test','email':'tester@example.com'})
+        def batch(country):
+            with patch.object(app,'coupon_renderer',return_value=None):
+                return app.create_batch({'ids':[tester['id']],'subject':'Free trial stay for {{agency_name}}','body':BODY,
+                                         'activity_id':TRIAL,'country':country})['messages'][0]
+        thai,again,uae=batch('泰国'),batch('泰国'),batch('阿联酋')
+        self.assertEqual(thai['message_type'],'test')
+        self.assertIn('th_agencytrial_2026q4',thai['body'])
+        self.assertRegex(thai['coupon_code'],r'^AH11-TEST-[A-Z2-9]{5}$')
+        self.assertEqual(again['coupon_code'],thai['coupon_code'])
+        self.assertNotEqual(uae['coupon_code'],thai['coupon_code'])
+        formal=self.trial_batch()['messages'][0]['coupon_code']
+        self.assertNotIn(formal,(thai['coupon_code'],uae['coupon_code']))
+        jobs=[]
+        with patch.object(app,'coupon_renderer',return_value='render.js'),\
+             patch.object(app,'render_coupon_files',side_effect=lambda script,j:jobs.extend(j) or {'error':''}):
+            app.create_batch({'ids':[tester['id']],'subject':'x','body':BODY,'activity_id':TRIAL,'country':'韩国'})
+        self.assertEqual([job['lang'] for job in jobs],['kr'])
 
     def test_coupon_language_follows_recipient_country(self):
         expected={'台湾':'tw','日本':'jp','泰国':'th','越南':'vn','韩国':'kr','中国':'cn','新加坡':'en','马来西亚':'en',

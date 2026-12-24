@@ -930,6 +930,26 @@ def campaign_link(activity_id, country):
     links=CAMPAIGN_LINKS.get(activity_id) or {}
     return links.get(normalize_country(country),'')
 
+# Trial-stay mails greet "Dear {name} Team" and print the name on the coupon. Outside Chinese/Japanese-reading
+# markets a note in brackets written in Chinese or Japanese (e.g. "HX Expeditions（郵輪探險）") is dropped there;
+# the list in Google Sheet keeps it. Other activities and one-off mails use the name as it is.
+CLEAN_NAME_ACTIVITIES = frozenset({'trial-stay-2026q4'})
+CJK_READING_COUNTRIES = frozenset({'台湾','日本','中国','香港','澳门'})
+CJK_NOTE_RE = re.compile(r'\s*(?:（[^（）]*）|\([^()]*\)|【[^【】]*】)')
+HAN_KANA_RE = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]')
+
+def greeting_name(name, country, activity_id):
+    name=str(name or '')
+    if activity_id not in CLEAN_NAME_ACTIVITIES or normalize_country(country) in CJK_READING_COUNTRIES:
+        return name
+    cleaned=CJK_NOTE_RE.sub(lambda m:'' if HAN_KANA_RE.search(m.group(0)) else m.group(0),name)
+    cleaned=re.sub(r'\s{2,}',' ',cleaned).strip()
+    return cleaned if re.search(r'\w',cleaned) else name
+
+def outreach_contact(contact, activity_id):
+    name=greeting_name(contact['name'],contact.get('country'),activity_id)
+    return contact if name==contact['name'] else {**contact,'name':name}
+
 def ensure_coupon(c, contact, activity_id):
     """One code per agency record and campaign; a later preview reuses it."""
     row=c.execute('SELECT code FROM coupons WHERE contact_id=? AND activity_id=?',(contact['id'],activity_id)).fetchone()
@@ -941,6 +961,14 @@ def ensure_coupon(c, contact, activity_id):
     c.execute('INSERT INTO coupons(code,contact_id,activity_id,name,email,country,created_at) VALUES(?,?,?,?,?,?,?)',
               (code,contact['id'],activity_id,contact['name'],contact.get('email',''),normalize_country(contact.get('country')),now()))
     return code
+
+def coupon_holder(contact):
+    """The record a coupon code belongs to. A test mailbox gets one test code per country it previews,
+    so each country's test mail shows that country's coupon and test codes never mix with real ones."""
+    market=contact.get('website_country')
+    if normalize_country(contact.get('country'))=='测试' and market:
+        return {**contact,'id':contact['id']+'#'+normalize_country(market)}
+    return contact
 
 def coupon_language(country):
     # Coupon versions made by the coupon generator (gen.py): en tw cn jp th vn kr; every other market gets English.
@@ -1027,7 +1055,7 @@ def generate_coupons(data):
     rows=[]
     with LOCK,db() as c:
         for ident in dict.fromkeys(ids):
-            contact=roster[ident]
+            contact=outreach_contact(roster[ident],activity['activity_id'])
             code=ensure_coupon(c,contact,activity['activity_id'])
             rows.append({'code':code,'agency':contact['name'],'email':contact.get('email',''),
                          'country':contact['country'],'lang':coupon_language(contact['country'])})
@@ -1406,7 +1434,7 @@ def render_preview(data):
         r['website_country']=country
     try:
         with db() as c:
-            row=c.execute('SELECT code FROM coupons WHERE contact_id=? AND activity_id=?',(r['id'],activity['activity_id'])).fetchone()
+            row=c.execute('SELECT code FROM coupons WHERE contact_id=? AND activity_id=?',(coupon_holder(r)['id'],activity['activity_id'])).fetchone()
         r['coupon_code']=row['code'] if row else COUPON_PLACEHOLDER
         r['campaign_link']=campaign_link(activity['activity_id'],r.get('website_country',r['country']))
         subject,body,_=render_message(data,r,parse_links(data.get('links','')),str(data.get('language','')))
@@ -1428,6 +1456,7 @@ def create_batch(data):
     roster = [r for r in all_contacts if r['id'] in selected]
     if not roster or len(roster) != len(selected):
         raise ValueError('请选择有效收件人')
+    roster = [outreach_contact(r,activity['activity_id']) for r in roster]
     test_rows = [r for r in roster if r['country']=='测试']
     if test_rows and len(test_rows)!=len(roster):
         raise ValueError('测试邮箱和正式旅行社请分批发送，清空已选后重新选择。')
@@ -1451,18 +1480,29 @@ def create_batch(data):
     personalised=' '.join(str(data.get(key,'')) for key in ('subject','body','links'))
     needs_coupon='{{coupon_code}}' in personalised
     shared_size=sum(file['size'] for file in attached)
+    render_error=''
+    script=coupon_renderer() if needs_coupon else None
+    if template_country:
+        # A test mailbox in a country batch sees that country's mail: link, coupon language and its own test code.
+        roster=[{**r,'website_country':template_country} if r['country']=='测试' else r for r in roster]
+    if script:
+        # Preview also makes any coupon that is still missing, so the two buttons can be clicked in either order.
+        jobs=[]
+        with LOCK,db() as c:
+            for r in roster:
+                code=ensure_coupon(c,coupon_holder(r),activity['activity_id'])
+                jobs.append({'lang':coupon_language(r.get('website_country',r['country'])),'code':code,'agency':r['name'],'out':str(COUPON_DIR/code)})
+        render_error=render_coupon_files(script,jobs)['error']
     for r in roster:
-        if r['country']=='测试' and template_country:
-            r={**r,'website_country':template_country}
         code,personal='',[]
         if needs_coupon:
             with db() as c:
-                code=ensure_coupon(c,r,activity['activity_id'])
+                code=ensure_coupon(c,coupon_holder(r),activity['activity_id'])
             # With a coupons/ folder present, every recipient must have their own coupon file.
             if COUPON_DIR.is_dir():
                 coupon=coupon_attachment(code)
                 if not coupon:
-                    raise ValueError('coupons 文件夹里缺少「'+r['name']+'」的 coupon 文件 '+code+'.pdf；请先生成，或移走 coupons 文件夹只在正文写码。')
+                    raise ValueError((render_error+'；' if render_error else '')+'coupons 文件夹里缺少「'+r['name']+'」的 coupon 文件 '+code+'.pdf；请先生成，或移走 coupons 文件夹只在正文写码。')
                 if shared_size+coupon['size']>MAX_ATTACHMENT_BYTES:
                     raise ValueError('加上 coupon 文件后附件超过 10 MB，请压缩附件')
                 personal=[coupon]
@@ -1949,8 +1989,9 @@ def incoming_references(msg):
             fields.append('Message-ID')
         for field in fields:
             refs.update(re.findall(r'<[^<>\s]+>',str(part.get(field,''))))
-        # Some delivery servers put the original headers in the explanatory text.
-        if delivery and part.get_content_type() == 'text/plain':
+        # Some delivery servers put the original headers in the explanatory text,
+        # and Postfix (e.g. our onamae gateway) attaches them as text/rfc822-headers.
+        if delivery and part.get_content_type() in ('text/plain','text/rfc822-headers'):
             try:text=part.get_content()
             except (LookupError,UnicodeError,ValueError):continue
             if isinstance(text,str):

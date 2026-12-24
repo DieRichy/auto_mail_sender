@@ -51,14 +51,14 @@
 | 丹麦 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=dk_agency_2026q4 | https://hiwin-partners.com/en/?utm_source=email&utm_medium=outreach&utm_campaign=dk_agency_2026q4 |
 
 ## 旅行社免费试住推广（2026-12 起，专属 coupon）
-邮件工具的联系目的「旅行社免费试住推广」用这些链接：模板正文写 `{{campaign_link}}`，工具按收件人国家换成下表的链接（表和 `lightweight_tool/campaign_links.json` 一致，测试会核对）。都指向「合作方式」页。菲律宾先用英文页；「测试」只给测试邮箱用，不进周报。
+邮件工具的联系目的「旅行社免费试住推广」用这些链接：模板正文写 `{{campaign_link}}`，工具按收件人国家换成下表的链接（表和 `lightweight_tool/campaign_links.json` 一致，测试会核对）。都指向「合作方式」页，页面语言跟邮件正文语言一致：韩国用韩文页 /ko/（不是 /kr/）；马来西亚、菲律宾、新加坡等英文邮件用英文页；网站没有越南语页，越南先用英文页；「测试」只给测试邮箱用，不进周报。
 | 国家／地区 | 链接 |
 |---|---|
 | 台湾 | https://hiwin-partners.com/tw/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=tw_agencytrial_2026q4 |
 | 日本 | https://hiwin-partners.com/jp/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=jp_agencytrial_2026q4 |
 | 泰国 | https://hiwin-partners.com/th/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=th_agencytrial_2026q4 |
-| 马来西亚 | https://hiwin-partners.com/my/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=my_agencytrial_2026q4 |
-| 韩国 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=kr_agencytrial_2026q4 |
+| 马来西亚 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=my_agencytrial_2026q4 |
+| 韩国 | https://hiwin-partners.com/ko/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=kr_agencytrial_2026q4 |
 | 美国 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=us_agencytrial_2026q4 |
 | 加拿大 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=ca_agencytrial_2026q4 |
 | 澳大利亚 | https://hiwin-partners.com/en/travel-agency-partnership/?utm_source=email&utm_medium=outreach&utm_campaign=au_agencytrial_2026q4 |
